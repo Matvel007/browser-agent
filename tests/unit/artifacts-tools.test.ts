@@ -20,6 +20,11 @@ describe('artifacts and execution boundary', () => {
     expect(rows[0].messages).toHaveLength(0); expect(rows[0].messageCount).toBe(2);
     expect((await getChatSession('saved')).messages).toEqual(messages.map(message => ({ ...message, isStreaming: false, toolCalls: undefined })));
   });
+  it('preserves plan tasks in saved sessions', async () => {
+    const plan = [{ id: 'p1', content: 'Inspect page', status: 'in_progress' as const }, { id: 'p2', content: 'Report result', status: 'pending' as const }];
+    await saveSingleSession({ id: 'planned', title: 'Plan', createdAt: 1, updatedAt: 2, messages: [], plan });
+    expect((await getChatSession('planned')).plan).toEqual(plan);
+  });
   it('keeps interrupted subagents in saved sessions and marks them stopped', async () => {
     await saveSingleSession({ id: 'with-subagent', title: 'Subagent chat', createdAt: 1, updatedAt: 3, messages: [{ id: 'u', role: 'user', content: 'Run helper', timestamp: 1 }],
       subagents: [{ id: 'sub1', name: 'Helper', task: 'Work', status: 'running', createdAt: 1, updatedAt: 2, messages: [
@@ -64,6 +69,8 @@ describe('artifacts and execution boundary', () => {
     expect(() => validateArguments('resume_subagent', {})).toThrow('subagentId');
     expect(() => validateArguments('list_subagents', {})).not.toThrow();
     expect(() => validateArguments('wait_subagent', { timeoutMs: 1000 })).not.toThrow();
+    expect(() => validateArguments('set_plan', { tasks: [{ content: 'Inspect page', status: 'in_progress' }] })).not.toThrow();
+    expect(() => validateArguments('set_plan', {})).toThrow('tasks');
     expect(() => validateArguments('devtools_evaluate_js', { code: '1', projection: [123] })).toThrow('array item');
   });
   it('blocks private and loopback hosts for public fetches but keeps local tabs usable', () => {

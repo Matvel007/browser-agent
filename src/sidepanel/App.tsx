@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActiveTabInfo, AppSettings, Attachment, ChatMessage, ChatSession, ModelInfo, REASONING_EFFORTS, ReasoningEffort, SettingsTab, SubagentRecord, SubagentStatus, ToolCallRecord, ToolProfile } from '../types';
+import { ActiveTabInfo, AppSettings, Attachment, ChatMessage, ChatSession, ModelInfo, PLAN_PRIORITIES, PLAN_STATUSES, PlanTask, REASONING_EFFORTS, ReasoningEffort, SettingsTab, SubagentRecord, SubagentStatus, ToolCallRecord, ToolProfile } from '../types';
 import { DEFAULT_SETTINGS, deleteChatSession, getChatSession, getChatSessions, getSettings, saveSettings, saveSingleSession } from '../services/storage';
 import { compactSession, runAgent } from '../services/agent';
 import { contextCosts, contextToolCosts, summaryForRollback } from '../services/context';
@@ -11,6 +11,7 @@ import { Header } from './components/Header';
 import { MessageList } from './components/MessageList';
 import { MessageInput, SLASH_COMMANDS } from './components/MessageInput';
 import { SubagentViewBar } from './components/SubagentPanel';
+import { PlanPanel } from './components/PlanPanel';
 import { ModelSelectorBar } from './components/ModelSelectorBar';
 import { SettingsModal } from './components/SettingsModal';
 import { SessionsDrawer } from './components/SessionsDrawer';
@@ -245,7 +246,7 @@ export const App: React.FC = () => {
           chunk: value => patchSubagent(id, subagent => ({ ...subagent, messages: value.messages, updatedAt: Date.now() })),
           execute: (subCall, subProfile) => executeToolCall(subCall, subProfile, { runId: subRunId, sessionId: id, target, depth: 1, history: () => sessionRef.current.subagents?.find(subagent => subagent.id === id)?.messages || record.messages }),
           browserState: () => { const currentTab = activeTabRef.current; return JSON.stringify({ tabId: target.id, url: cleanUrl(currentTab && currentTab.id === target.id ? currentTab.url : target.url) }); },
-        }, hasBrowser, ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent']);
+        }, hasBrowser, ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent', 'set_plan']);
         const lastStatus = [...finished.messages].reverse().find(message => message.status)?.status;
         status = op.controller.signal.aborted || lastStatus === 'stopped' ? 'stopped' : lastStatus === 'error' ? 'error' : lastStatus === 'limit' ? 'limit' : 'completed';
         patchSubagent(id, subagent => ({ ...subagent, messages: finished.messages, status, updatedAt: Date.now() }), true);
@@ -338,7 +339,34 @@ export const App: React.FC = () => {
         });
       }
     };
+    const setPlan = (call: ToolCallRecord, profile: string): any => {
+      const rawTasks = call.args?.tasks;
+      if (!Array.isArray(rawTasks)) return envelope({ error: 'Required argument: tasks (array)' }, { ok: false, profile: 'lean', summary: 'Plan: missing tasks' });
+      if (rawTasks.length > 50) return envelope({ error: 'Plan supports at most 50 tasks' }, { ok: false, profile: 'lean', summary: 'Plan: too many tasks' });
+      const existing = sessionRef.current.plan || [];
+      const usedIds = new Set<string>();
+      const tasks: PlanTask[] = [];
+      for (const raw of rawTasks) {
+        const content = typeof raw?.content === 'string' ? raw.content.trim().slice(0, 500) : '';
+        if (!content) return envelope({ error: 'Each task requires non-empty content' }, { ok: false, profile: 'lean', summary: 'Plan: invalid task' });
+        const status = (PLAN_STATUSES as readonly string[]).includes(raw?.status) ? raw.status as PlanTask['status'] : 'pending';
+        const priority = (PLAN_PRIORITIES as readonly string[]).includes(raw?.priority) ? raw.priority as PlanTask['priority'] : undefined;
+        let id = typeof raw?.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 80) : existing.find(task => task.content === content)?.id || crypto.randomUUID();
+        if (usedIds.has(id)) id = crypto.randomUUID();
+        usedIds.add(id);
+        tasks.push({ id, content, status, priority, updatedAt: Date.now() });
+      }
+      const latest = sessionRef.current;
+      update({ ...latest, plan: tasks.length ? tasks : undefined, updatedAt: Date.now() }, true);
+      const completed = tasks.filter(task => task.status === 'completed').length;
+      return envelope({ tasks, total: tasks.length, completed, activeTask: tasks.find(task => task.status === 'in_progress')?.content },
+        { profile: profile as ToolProfile, summary: `Plan updated: ${completed}/${tasks.length} completed` });
+    };
     const executeToolCall = async (call: ToolCallRecord, profile: string, context: ExecuteContext): Promise<any> => {
+      if (call.name === 'set_plan') {
+        if (context.depth > 0) return envelope({ error: 'Subagents cannot update the main plan' }, { ok: false, profile: 'lean', summary: 'Plan update blocked' });
+        return setPlan(call, profile);
+      }
       if (['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent'].includes(call.name)) {
         if (context.depth > 0) return envelope({ error: 'Subagents cannot create, resume, list or wait for other subagents' }, { ok: false, profile: 'lean', summary: 'Subagent management blocked' });
         if (call.name === 'spawn_subagent') return spawnSubagent(call, context, profile);
@@ -362,14 +390,15 @@ export const App: React.FC = () => {
     };
     const mainContext: ExecuteContext = { runId: op.id, sessionId: initial.id, target: mainTarget, depth: 0, history: () => sessionRef.current.messages };
     try {
-      const withSubagents = (value: ChatSession): ChatSession => ({ ...value, subagents: sessionRef.current.subagents });
+      const withSessionExtras = (value: ChatSession): ChatSession => ({ ...value, subagents: sessionRef.current.subagents, plan: sessionRef.current.plan });
       const finished = await runAgent(settingsRef.current, initial, op.controller.signal, {
-        update: value => { if (operation.current === op) update(withSubagents(value)); },
-        chunk: value => { if (operation.current === op) update(withSubagents(value)); },
+        update: value => { if (operation.current === op) update(withSessionExtras(value)); },
+        chunk: value => { if (operation.current === op) update(withSessionExtras(value)); },
         execute: (call, profile) => executeToolCall(call, profile, mainContext),
         browserState: () => { const currentTab = activeTabRef.current; return JSON.stringify({ tabId: mainContext.target.id, url: cleanUrl(currentTab && currentTab.id === mainContext.target.id ? currentTab.url : mainContext.target.url) }); },
+        plan: () => sessionRef.current.plan,
       }, hasBrowser);
-      if (operation.current === op) update({ ...finished, subagents: sessionRef.current.subagents }, true);
+      if (operation.current === op) update({ ...finished, subagents: sessionRef.current.subagents, plan: sessionRef.current.plan }, true);
       await Promise.allSettled([...op.tasks]);
       if (operation.current === op && !op.controller.signal.aborted && settingsRef.current.soundEnabled) void playCompletion(settingsRef.current.soundVolume);
     } finally {
@@ -389,7 +418,7 @@ export const App: React.FC = () => {
       case '/extract': runPrompt(tr('Извлеки структурированные данные с текущей страницы. Сначала определи повторяющиеся элементы (таблицы, карточки, списки), затем собери их в JSON-массив с понятными полями. Если данных много, сохрани полный JSON как артефакт и покажи краткое резюме и первые 5 записей. Не меняй страницу.', 'Extract structured data from the current page. First identify repeating elements (tables, cards, lists), then collect them into a JSON array with clear field names. If there is a lot of data, save the full JSON as an artifact and show a short summary plus the first 5 records. Do not modify the page.')); break;
       case '/perf': runPrompt(tr('Проанализируй производительность текущей страницы. Используй devtools_performance (metrics) и devtools_get_network_requests, при необходимости devtools_get_console_logs. Найди 5 главных узких мест: медленные запросы, тяжёлые ресурсы, ошибки, блокирующие скрипты. Для каждого дай конкретное исправление. Не меняй страницу.', 'Analyze the current page performance. Use devtools_performance (metrics) and devtools_get_network_requests, and devtools_get_console_logs if needed. Find the top 5 bottlenecks: slow requests, heavy resources, errors, blocking scripts. Give a concrete fix for each. Do not modify the page.')); break;
       case '/new': changeSession(newSession()); break;
-      case '/clear': cancel(true); setActiveSubagentId(null); update({ ...sessionRef.current, messages: [], summary: undefined, subagents: undefined, updatedAt: Date.now() }, true); break;
+      case '/clear': cancel(true); setActiveSubagentId(null); update({ ...sessionRef.current, messages: [], summary: undefined, subagents: undefined, plan: undefined, updatedAt: Date.now() }, true); break;
       case '/settings': openSettings('interface'); break;
       case '/model': openSettings('models'); break;
       case '/reasoning': {
@@ -411,6 +440,7 @@ export const App: React.FC = () => {
   };
   const costs = contextCosts(settings, session, { hasBrowser: typeof chrome !== 'undefined' && Boolean(chrome.debugger) });
   const activeSubagent = activeSubagentId ? session.subagents?.find(subagent => subagent.id === activeSubagentId) : undefined;
+  const planActive = (session.plan || []).some(task => task.status === 'pending' || task.status === 'in_progress');
   return <div className="app-shell">
     <Header activeTab={activeTab} onOpenSettings={() => openSettings('models')} onOpenHistory={() => setHistoryOpen(true)}
       onNewChat={() => changeSession(newSession())} onClearChat={() => command('/clear')}
@@ -426,6 +456,7 @@ export const App: React.FC = () => {
           cancel(true); const current = sessionRef.current; const remaining = current.messages.slice(0, index);
           update({ ...current, messages: remaining, summary: summaryForRollback(current.summary, remaining), updatedAt: Date.now() }, true); setInput(content);
         }} />
+      {planActive && <PlanPanel tasks={session.plan || []} />}
       <MessageInput key={session.id} onSendMessage={(text, attachments) => { void send(text, attachments).catch(err => { setNotice(err.message); }); }} onStop={() => cancel()} isGenerating={isGenerating}
         disabled={!ready} supportsVision={settings.supportsVision} initialText={input} onTextConsumed={() => setInput('')} onExecuteCommand={command} />
       <ModelSelectorBar settings={settings} usedTokens={costs.total} messageCount={logicalMessageCount(session.messages)}

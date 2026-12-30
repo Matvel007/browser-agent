@@ -150,6 +150,51 @@ test('subagent is visible, expandable, remains after failure and can be resumed 
   await expect(page.getByRole('textbox', { name: 'Сообщение', exact: true })).toBeVisible();
 });
 
+test('AI plan is visible and updated with task statuses', async ({ extension: { context, page } }) => {
+  let mainStep = 0;
+  let releaseStep!: () => void, stepStarted!: () => void;
+  const gate = new Promise<void>(resolve => { releaseStep = resolve; });
+  const started = new Promise<void>(resolve => { stepStarted = resolve; });
+  await context.route('https://routerai.ru/api/v1/chat/completions', async route => {
+    mainStep++;
+    if (mainStep === 1) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'plan1', function: { name: 'set_plan', arguments: JSON.stringify({ tasks: [
+        { content: 'Проверить страницу', status: 'in_progress', priority: 'high' },
+        { content: 'Сообщить результат', status: 'pending' },
+      ] }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (mainStep === 2) {
+      stepStarted(); await gate;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'plan2', function: { name: 'set_plan', arguments: JSON.stringify({ tasks: [
+        { content: 'Проверить страницу', status: 'completed', priority: 'high' },
+        { content: 'Сообщить результат', status: 'completed' },
+      ] }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'План выполнен.' }, finish_reason: 'stop' }] }]) });
+    }
+  });
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  await input.fill('Составь план и выполни'); await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await started;
+  await expect(page.locator('.plan-panel')).toBeVisible();
+  await expect(page.locator('.plan-panel')).toContainText('Проверить страницу');
+  await expect(page.locator('.plan-panel')).toContainText('0/2');
+  await expect(page.locator('.plan-panel')).toContainText('Проверить страницу');
+  await expect(page.locator('.plan-item.in_progress')).toContainText('Проверить страницу');
+  await expect(page.locator('.plan-item.pending')).toContainText('Сообщить результат');
+  releaseStep();
+  await expect(page.locator('.message-list')).toContainText('План выполнен.');
+  await expect(page.locator('.plan-panel')).toHaveCount(0);
+  await expect(page.locator('.message-list .plan-card')).toContainText('План выполнен');
+  await expect(page.locator('.message-list .plan-card')).toContainText('2/2');
+  await expect(page.locator('.message-list .plan-card .plan-item.completed')).toHaveCount(2);
+  await expect(page.locator('.message-list .plan-card')).toContainText('Проверить страницу');
+  await page.reload();
+  await page.getByRole('button', { name: 'История', exact: true }).click();
+  await page.getByRole('button').filter({ has: page.getByText('Составь план и выполни', { exact: true }) }).click();
+  await expect(page.locator('.message-list .plan-card')).toContainText('Проверить страницу');
+  await expect(page.locator('.plan-panel')).toHaveCount(0);
+});
+
 test('multiple subagents run in parallel while the main agent keeps working', async ({ extension: { context, page } }) => {
   let mainStep = 0;
   let releaseA!: () => void, releaseB!: () => void, startedA!: () => void, startedB!: () => void;

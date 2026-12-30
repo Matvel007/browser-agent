@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, Copy, FileText, Undo2 } from 'lucide-react';
-import { Attachment, ChatMessage, SubagentRecord, ToolCallRecord } from '../../types';
+import { Attachment, ChatMessage, PLAN_PRIORITIES, PLAN_STATUSES, PlanTask, SubagentRecord, ToolCallRecord } from '../../types';
 import { attachmentDataUrl, formatBytes } from '../../services/attachments';
 import { i18n, tr } from '../../services/i18n';
 import { ToolStepCard } from './ToolStepCard';
 import { SubagentMessage } from './SubagentPanel';
+import { PlanCard } from './PlanPanel';
 import { groupTranscript } from '../../services/transcript';
 import { TOOLS, toolLabel } from '../../services/tools';
 import { AgentLogo } from './AgentLogo';
@@ -36,6 +37,18 @@ export const MessageList: React.FC<Props> = ({ messages, sessionId, isGenerating
     if (!subagents?.length || !['spawn_subagent', 'resume_subagent'].includes(call.name)) return undefined;
     const id = call.result?.data?.subagentId || call.args?.subagentId;
     return (typeof id === 'string' && subagents.find(subagent => subagent.id === id)) || subagents.find(subagent => subagent.toolCallId === call.id);
+  };
+  const completedPlanFromCall = (call: ToolCallRecord): PlanTask[] | undefined => {
+    if (call.name !== 'set_plan' || !Array.isArray(call.args?.tasks)) return undefined;
+    const tasks: PlanTask[] = call.args.tasks.filter((raw: any) => raw && typeof raw.content === 'string' && raw.content.trim()).map((raw: any, index: number) => ({
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `plan-${call.id}-${index}`,
+      content: raw.content.trim().slice(0, 500),
+      status: (PLAN_STATUSES as readonly string[]).includes(raw.status) ? raw.status : 'pending',
+      priority: (PLAN_PRIORITIES as readonly string[]).includes(raw.priority) ? raw.priority : undefined,
+    }));
+    if (!tasks.length) return undefined;
+    const done = tasks.every(task => task.status === 'completed' || task.status === 'cancelled');
+    return done && tasks.some(task => task.status === 'completed') ? tasks : undefined;
   };
   const matchedSubagents = new Set<string>();
   for (const group of groups) {
@@ -72,6 +85,8 @@ export const MessageList: React.FC<Props> = ({ messages, sessionId, isGenerating
           <div className="action-steps">{calls.map(call => <ToolStepCard key={call.id} toolCall={call} sessionId={sessionId} />)}</div>
         </details>);
         for (const call of calls) {
+          const completedPlan = completedPlanFromCall(call);
+          if (completedPlan) steps.push(<PlanCard key={`plan:${call.id}`} tasks={completedPlan} />);
           const related = findSubagent(call);
           if (related && !seenSubagents.has(related.id)) {
             seenSubagents.add(related.id);

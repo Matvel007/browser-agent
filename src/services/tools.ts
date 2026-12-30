@@ -1,4 +1,4 @@
-import { AgentActionTool, AppSettings } from '../types';
+import { AgentActionTool, AppSettings, PLAN_PRIORITIES, PLAN_STATUSES } from '../types';
 
 const str = (description: string) => ({ type: 'string', description });
 const num = (description: string) => ({ type: 'number', description });
@@ -51,6 +51,14 @@ export const TOOLS: AgentActionTool[] = [
   tool('list_subagents', 'List subagents', 'Agents', 'List all subagents in the current chat with their IDs, status, task and latest result. Use before resuming or waiting for a subagent.', {}, [], '', false),
   tool('wait_subagent', 'Wait for subagent', 'Agents', 'Wait until a subagent finishes, or until all currently running subagents finish when subagentId is omitted. Returns current status and latest result; times out without cancelling the subagent.', { subagentId: str('Optional subagent ID to wait for'), timeoutMs: num('Max wait in ms, default 30000, max 60000') }, [], 'Other subagents and background work continue running while waiting. On timeout the subagent keeps running; call wait_subagent again or inspect it with list_subagents.', false),
   tool('resume_subagent', 'Resume subagent', 'Agents', 'Resume an existing subagent in the background by ID with its preserved transcript and tools, optionally sending a follow-up instruction. Use when a subagent was stopped, failed, hit a limit, or needs more work.', { subagentId: str('Subagent ID returned by spawn_subagent or list_subagents'), message: str('Optional follow-up instruction for the subagent') }, ['subagentId'], 'Continues the same subagent record in the background, so its previous work remains visible in the chat. If no message is given, a continuation instruction is sent automatically. Use wait_subagent to wait for its completion.', false),
+  tool('set_plan', 'Plan', 'Planning', 'Create or update the task plan for the current task. Use for non-trivial multi-step work (3-10 concise, actionable steps); skip for trivial single-step requests. Replace the entire list on each call and keep completed/unfinished items; mark exactly one current step in_progress and mark steps completed immediately when done.', {
+    tasks: { type: 'array', description: 'Complete ordered task list', items: { type: 'object', properties: {
+      id: str('Optional stable task ID; omit to match existing tasks by content'),
+      content: str('Short actionable task description'),
+      status: { type: 'string', enum: [...PLAN_STATUSES] },
+      priority: { type: 'string', enum: [...PLAN_PRIORITIES] },
+    }, required: ['content', 'status'] } },
+  }, ['tasks'], 'Replaces the plan shown in the UI and injected into context as "Current task plan". Keep it current on every step; mark progress honestly. Pass an empty array to clear the plan. Only the main agent manages the plan.', false),
 ];
 
 export function isToolEnabled(settings: AppSettings, name: string): boolean {
@@ -75,6 +83,7 @@ const RU_TOOL_TEXT: Record<string, string> = {
   'Device emulation': 'Эмуляция устройства', 'JavaScript debugger': 'Отладчик JavaScript', 'CDP command': 'CDP-команда', 'CDP events': 'События CDP',
   'Web search': 'Веб-поиск', 'Read link': 'Чтение ссылки', 'Read artifact': 'Чтение артефакта', 'Chat history': 'История диалога', 'Tool help': 'Справка инструмента',
   'Agents': 'Агенты', 'Subagent': 'Субагент', 'List subagents': 'Список субагентов', 'Wait for subagent': 'Ожидание субагента', 'Resume subagent': 'Возобновить субагента',
+  'Planning': 'Планирование', 'Plan': 'План',
 };
 
 /** Localized display label for a tool group or title. Model-facing names stay English. */

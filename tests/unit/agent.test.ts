@@ -71,10 +71,26 @@ describe('history and agent lifecycle', () => {
     expect(session.messages.at(-1)?.status).toBe('error');
     expect(session.messages.at(-1)?.content).toContain('429');
   });
-  it('includes subagent guidance in the built-in system prompt', () => {
-    for (const tool of ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent']) expect(DEFAULT_SYSTEM_PROMPT).toContain(tool);
+  it('includes subagent and planning guidance in the built-in system prompt', () => {
+    for (const tool of ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent', 'set_plan']) expect(DEFAULT_SYSTEM_PROMPT).toContain(tool);
     expect(DEFAULT_SYSTEM_PROMPT).toContain('parallel');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Only the main agent');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('PLANNING');
+  });
+  it('injects the current task plan into model context', () => {
+    const session = initial();
+    session.plan = [
+      { id: 'p1', content: 'Inspect page', status: 'completed' },
+      { id: 'p2', content: 'Fix bug', status: 'in_progress' },
+      { id: 'p3', content: 'Report result', status: 'pending' },
+      { id: 'p4', content: 'Old step', status: 'cancelled' },
+    ];
+    const planMessage = buildContext(session).find(message => message.id === 'context-plan');
+    expect(planMessage?.role).toBe('system');
+    expect(planMessage?.content).toContain('[x] Inspect page');
+    expect(planMessage?.content).toContain('[~] Fix bug');
+    expect(planMessage?.content).toContain('[ ] Report result');
+    expect(planMessage?.content).toContain('[-] Old step (cancelled)');
   });
   it('migrates settings and keeps provider credentials separate', () => {
     const migrated = migrateSettings({ maxContextTokens: 252000, provider: 'routerai', apiKey: 'router-key', model: 'old' });

@@ -13,6 +13,17 @@ export type AppLang = 'ru' | 'en' | 'auto';
 export type ToolProfile = 'lean' | 'balanced' | 'full';
 export const REASONING_EFFORTS = ['auto', 'low', 'medium', 'high'] as const;
 export type ReasoningEffort = typeof REASONING_EFFORTS[number];
+export const PLAN_STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'] as const;
+export type PlanStatus = typeof PLAN_STATUSES[number];
+export const PLAN_PRIORITIES = ['high', 'medium', 'low'] as const;
+export type PlanPriority = typeof PLAN_PRIORITIES[number];
+export interface PlanTask {
+  id: string;
+  content: string;
+  status: PlanStatus;
+  priority?: PlanPriority;
+  updatedAt?: number;
+}
 export type SettingsTab = 'models' | 'tools' | 'context' | 'behavior' | 'interface' | 'diagnostics' | 'general' | 'hotkey';
 
 export interface ProviderConfig {
@@ -134,6 +145,7 @@ export interface ChatSession {
   updatedAt: number;
   messages: ChatMessage[];
   subagents?: SubagentRecord[];
+  plan?: PlanTask[];
   summary?: ContextSummary;
   version?: number;
   messageCount?: number;

@@ -176,6 +176,29 @@ summary { cursor:pointer; padding:6px 0; }
 .session-row>button:first-child { display:grid; gap:4px; flex:1; min-width:0; text-align:left; justify-content:stretch; padding:10px 4px; }
 .session-row strong { font-size:12px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .session-row button[aria-current=page] { color:var(--agent-accent); }
+.plan-card { margin:10px 0; padding:10px; border:1px solid var(--agent-border); background:var(--agent-card); }
+.plan-card-header { display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:12px; }
+.plan-card-header svg { color:#4a9c6d; flex:none; }
+.plan-card-header strong { font-size:12px; }
+.plan-card-header small { margin-left:auto; color:var(--agent-muted); font-size:11px; }
+.plan-card-list { list-style:none; margin:0; padding:0; display:grid; gap:4px; }
+.plan-panel { flex:none; display:flex; flex-direction:column; max-height:220px; border-top:1px solid var(--agent-border); background:var(--agent-card); }
+.plan-header { width:100%; min-width:0; display:flex; align-items:center; gap:6px; padding:6px 10px; border:0; background:transparent; text-align:left; min-height:32px; font-size:12px; }
+.plan-header strong { flex:none; font-size:12px; }
+.plan-header small { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
+.plan-header svg:last-child { flex:none; transition:transform .15s; }
+.plan-header svg:last-child.open { transform:rotate(180deg); }
+.plan-list { list-style:none; margin:0; padding:0 10px 8px; overflow:auto; display:grid; gap:4px; }
+.plan-item { display:flex; align-items:flex-start; gap:6px; font-size:12px; line-height:1.4; }
+.plan-marker { flex:none; display:inline-flex; margin-top:1px; color:var(--agent-muted); }
+.plan-item.completed .plan-marker { color:#4a9c6d; }
+.plan-item.completed .plan-content { color:var(--agent-muted); text-decoration:line-through; }
+.plan-item.in_progress .plan-marker { color:var(--agent-accent); }
+.plan-item.in_progress .plan-content { font-weight:500; }
+.plan-item.cancelled .plan-marker, .plan-item.cancelled .plan-content { color:var(--agent-muted); opacity:.7; }
+.plan-item.cancelled .plan-content { text-decoration:line-through; }
+.plan-content { flex:1; min-width:0; overflow-wrap:anywhere; }
+.plan-priority { flex:none; font-size:10px; color:var(--agent-muted); text-transform:uppercase; }
 .prose-agent { line-height:1.6; }
 .prose-agent + .prose-agent { margin-top:8px; }
 .prose-agent.intermediate { padding-left:10px; border-left:2px solid var(--agent-border); }

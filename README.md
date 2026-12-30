@@ -50,8 +50,9 @@
 ## Features
 
 - **Any provider** — RouterAI, AItunnel, PlusVibe, OpenAI, DeepSeek, Google Gemini, Anthropic, or any OpenAI-compatible endpoint (OpenRouter, Groq, Ollama).
-- **38 tools** — 34 browser and DevTools tools, web search, artifacts, chat history, tool help and subagent tools. Each tool can be turned off.
+- **39 tools** — 34 browser and DevTools tools, web search, artifacts, chat history, tool help, subagent tools and task planning. Each tool can be turned off.
 - **Subagents** — the AI can create multiple subagents in parallel with their own fresh context and keep working while they run (`wait_subagent` returns their results). They are shown as messages in the chat, can be expanded to inspect every step, and exited back to the main chat. Interrupted or failed subagents stay in the chat and history; the AI can list and resume them with their preserved transcript.
+- **Task plan** — for multi-step work the AI maintains a checklist with `pending / in_progress / completed / cancelled` statuses via `set_plan`. The active plan is shown above the composer; when completed it is replaced by a completed-plan card kept in the chat history. The plan is injected into the model context and saved with the chat history.
 - **Automatic context size** — the model context window is taken from the provider API when available (model list metadata, Gemini `inputTokenLimit`, OpenAI-compatible limits such as `context_length`); manual override and *Detect context via API* remain in settings.
 - **Complex pages** — open Shadow DOM, iframes, native `alert` / `confirm` / `prompt` dialogs, and element search by role, accessible name or visible text.
 - **Context menu actions** — explain or translate selected text, summarize a link or the current page. The panel opens automatically and the text or URL is inserted into the input.

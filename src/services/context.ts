@@ -12,8 +12,13 @@ export function buildContext(session: ChatSession): ChatMessage[] {
     // A rollback can invalidate a summary: fail open to the visible transcript, not stale future facts.
     else return transcript;
   }
+  const planRows = (session.plan || []).map(task => {
+    const marker = task.status === 'completed' ? 'x' : task.status === 'in_progress' ? '~' : task.status === 'cancelled' ? '-' : ' ';
+    return `- [${marker}] ${task.content}${task.status === 'cancelled' ? ' (cancelled)' : ''}`;
+  });
   return [
     ...(session.summary ? [{ id: 'context-summary', role: 'system' as const, content: `Conversation summary (earlier observations may be stale):\n${session.summary.text}`, timestamp: session.summary.createdAt }] : []),
+    ...(planRows.length ? [{ id: 'context-plan', role: 'system' as const, content: `Current task plan (keep it updated with set_plan):\n${planRows.join('\n')}`, timestamp: session.updatedAt }] : []),
     ...transcript.slice(start).map(message => ({ ...message, toolCalls: message.toolCalls?.map(call => ({ ...call,
       args: JSON.stringify(call.args).length > 64000 ? { note: 'Large legacy arguments excluded' } : call.args,
       result: call.result?.tokens_est != null ? call.result : envelope(call.result ?? { error: call.error }, { ok: call.status === 'success' }),

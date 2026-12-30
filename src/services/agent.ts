@@ -1,4 +1,4 @@
-import { AppSettings, ChatMessage, ChatSession, ToolCallRecord } from '../types';
+import { AppSettings, ChatMessage, ChatSession, PlanTask, ToolCallRecord } from '../types';
 import { getArtifact } from './artifacts';
 import { envelope } from './budget';
 import { buildContext, compressionBoundary, contextCosts } from './context';
@@ -13,6 +13,7 @@ export interface AgentHooks {
   execute: (call: ToolCallRecord, profile: string) => Promise<any>;
   settings?: () => Promise<AppSettings>;
   browserState?: () => string;
+  plan?: () => PlanTask[] | undefined;
 }
 
 export async function compactSession(settings: AppSettings, session: ChatSession, signal?: AbortSignal, keepRecent = 6): Promise<ChatSession> {
@@ -40,6 +41,7 @@ export async function runAgent(settings: AppSettings, initial: ChatSession, sign
   try {
     for (let step = 0; settings.maxStepsEnabled === false || step <= settings.maxSteps + 1 + outputRetry; step++) {
       signal.throwIfAborted();
+      if (hooks.plan) session = { ...session, plan: hooks.plan() };
       const live = await (hooks.settings || getSettings)();
       // Provider and model are fixed for this run; tool toggles and output budget are refreshed each step.
       settings = { ...settings, disabledTools: [...new Set([...live.disabledTools, ...blockedTools])], searchEnabled: live.searchEnabled, toolProfile: live.toolProfile, maxSteps: live.maxSteps, maxStepsEnabled: live.maxStepsEnabled };
