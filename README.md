@@ -64,7 +64,6 @@
 - **Action summary** — all steps of one task collapse into a single expandable block inside the reply.
 - **Floating page button** — round chat button on pages. Drag it onto the close target to hide it on that tab.
 - **Adaptive UI** — works from 320 px wide panels up to desktop, light and dark themes, completion sound.
-- **Mobile-friendly** — the floating button adapts to touch screens and safe areas; on mobile it opens an in-page chat sheet with a close button. If the page blocks embedding, the chat falls back to a tab.
 - **Two languages** — English and Русский. The interface and context menu follow the extension language setting.
 
 ---
@@ -96,16 +95,6 @@ npm run build
 ```
 
 Then open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the `dist` folder. Other Chromium browsers use the same flow on their extensions page.
-
-### Mobile build (no side panel)
-
-Mobile Chromium and Yandex builds may not support the Side Panel API and can warn about `side_panel` / `sidePanel`. Build the mobile variant instead — it has no side-panel manifest entries and opens the chat in a tab:
-
-```bash
-npm run build:mobile
-```
-
-Load `dist-mobile` in the extensions page. On mobile the floating button opens an in-page chat sheet; if the page blocks embedding, the chat opens in a tab with a close button that returns to the page.
 
 > Requires Node.js 22.12+, 24 or 26+.
 
@@ -140,8 +129,6 @@ API keys stay in local extension storage and are never written to chat history o
 - Opening the built-in DevTools can detach the extension's debugger.
 - DuckDuckGo may block programmatic queries; a CAPTCHA is reported as an error.
 - The floating button is unavailable on browser-internal pages, the extension store and some PDF viewers.
-- Mobile Chromium builds may not expose the side panel; the floating button opens an in-page chat sheet instead.
-- Some sites block embedded extension frames; the mobile chat then falls back to a tab.
 - Only open Shadow DOM is accessible; closed shadow roots are hidden by the browser.
 - File uploads are limited to 2 MiB; inputs that require a native picker may reject synthetic files.
 - Mocked network responses are limited to 100 KB.

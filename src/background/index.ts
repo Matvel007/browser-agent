@@ -77,13 +77,12 @@ chrome.runtime.onInstalled.addListener(() => {
   if (chrome.storage.session) widgetUpdates = widgetUpdates.then(() => chrome.storage.session.get(null)).then(state => chrome.storage.session.remove(Object.keys(state).filter(key => key.startsWith('widget_hidden_')))).catch(console.warn);
 });
 
-async function openPanel(windowId?: number, sourceTabId?: number) {
+async function openPanel(windowId?: number) {
   if (chrome.sidePanel?.open && windowId != null) {
     try { return await chrome.sidePanel.open({ windowId }); }
     catch (err) { console.warn('sidePanel.open failed, opening a tab instead', err); }
   }
-  const url = chrome.runtime.getURL('sidepanel.html') + (sourceTabId != null ? `?sourceTabId=${sourceTabId}` : '');
-  return chrome.tabs.create({ url });
+  return chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel.html') });
 }
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes.browser_agent_settings) return;
@@ -100,9 +99,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }).catch(console.warn);
 });
 chrome.tabs.onRemoved.addListener(id => { tabOrigins.delete(id); void chrome.storage.session?.remove(`widget_hidden_${id}`); });
-chrome.action.onClicked.addListener(tab => { void openPanel(tab.windowId, tab.id).catch(console.warn); });
+chrome.action.onClicked.addListener(tab => { void openPanel(tab.windowId).catch(console.warn); });
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'open_browser_agent' || info.menuItemId === 'open_devtools_copilot') { void openPanel(tab?.windowId, tab?.id).catch(console.warn); return; }
+  if (info.menuItemId === 'open_browser_agent' || info.menuItemId === 'open_devtools_copilot') { void openPanel(tab?.windowId).catch(console.warn); return; }
   const summarizePage = info.menuItemId === 'summarize_page';
   const action = info.menuItemId === 'explain_selection' ? 'explain' : info.menuItemId === 'translate_selection' ? 'translate'
     : info.menuItemId === 'summarize_link' || summarizePage ? 'summarize' : null;
@@ -110,7 +109,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   const payload: PendingContext = { action, text: (info.selectionText || '').slice(0, 8000),
     url: (summarizePage ? (info.pageUrl || tab?.url || '') : (info.linkUrl || '')).slice(0, 4000),
     pageUrl: (info.pageUrl || tab?.url || '').slice(0, 4000), frameId: info.frameId, tabId: tab?.id, createdAt: Date.now() };
-  void openPanel(tab?.windowId, tab?.id).catch(console.warn);
+  void openPanel(tab?.windowId).catch(console.warn);
   void storePendingContext(payload).then(() => {
     void chrome.runtime.sendMessage({ action: 'CONTEXT_MENU_CONTEXT', payload }).catch(() => {});
   }).catch(console.warn);
@@ -121,7 +120,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const respond = (promise: Promise<any>) => {
     promise.then(result => sendResponse({ success: true, ...result })).catch(err => sendResponse({ success: false, error: String(err?.message || err) }));
   };
-  if (message?.action === 'OPEN_SIDE_PANEL') { respond(openPanel(sender.tab?.windowId, sender.tab?.id).then(() => ({}))); return true; }
+  if (message?.action === 'OPEN_SIDE_PANEL') { respond(openPanel(sender.tab?.windowId).then(() => ({}))); return true; }
   if (message?.action === 'GET_WIDGET_SETTINGS') {
     respond((async () => {
       await widgetUpdates;

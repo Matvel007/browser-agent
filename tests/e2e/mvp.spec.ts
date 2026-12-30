@@ -39,7 +39,7 @@ const test = base.extend<{ extension: { context: BrowserContext; page: Page; fix
 
 function stream(events: any[]) { return events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n'; }
 
-test('settings and model picker close after selection; no overflow at mobile widths', async ({ extension: { context, page } }) => {
+test('settings and model picker close after selection; no overflow at narrow widths', async ({ extension: { context, page } }) => {
   await context.route('https://routerai.ru/api/v1/models', route => route.fulfill({ json: { data: [{ id: 'model-a' }, { id: 'model-b' }] } }));
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -70,7 +70,7 @@ test('settings and model picker close after selection; no overflow at mobile wid
       && Math.abs((box.top + box.bottom) / 2 - (parent.top + parent.bottom) / 2) < 2;
   });
   expect(centered).toBe(true);
-  await page.screenshot({ path: 'test-results/mobile-chat.png' });
+  await page.screenshot({ path: 'test-results/narrow-chat.png' });
 });
 
 test('chat tools finish with text; compression and reload retain the transcript', async ({ extension: { context, page } }) => {

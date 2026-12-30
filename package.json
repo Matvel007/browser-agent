@@ -8,7 +8,6 @@
     "dev": "node ./node_modules/vite/bin/vite.js",
     "icons": "node scripts/generate-icons.mjs",
     "build": "npm run typecheck && node ./node_modules/vite/bin/vite.js build",
-    "build:mobile": "npm run typecheck && node ./node_modules/vite/bin/vite.js build --outDir dist-mobile && node ./scripts/build-mobile.mjs",
     "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.tests.json",
     "test": "node ./node_modules/vitest/vitest.mjs run --config vitest.config.ts",
     "test:e2e": "npm run build && node ./node_modules/@playwright/test/cli.js test"
