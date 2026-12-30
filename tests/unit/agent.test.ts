@@ -72,7 +72,8 @@ describe('history and agent lifecycle', () => {
     expect(session.messages.at(-1)?.content).toContain('429');
   });
   it('includes subagent and planning guidance in the built-in system prompt', () => {
-    for (const tool of ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent', 'set_plan']) expect(DEFAULT_SYSTEM_PROMPT).toContain(tool);
+    for (const tool of ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent', 'set_plan', 'run_code', 'artifact_export', 'artifact_import', 'downloads_list', 'notes']) expect(DEFAULT_SYSTEM_PROMPT).toContain(tool);
+    for (const hint of ['allowNetwork=true', 'numpy', 'urllib.request', 'TLS', 'devtools_set_file_input']) expect(DEFAULT_SYSTEM_PROMPT).toContain(hint);
     expect(DEFAULT_SYSTEM_PROMPT).toContain('parallel');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Only the main agent');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('PLANNING');

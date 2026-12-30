@@ -50,7 +50,11 @@
 ## Features
 
 - **Any provider** — RouterAI, AItunnel, PlusVibe, OpenAI, DeepSeek, Google Gemini, Anthropic, or any OpenAI-compatible endpoint (OpenRouter, Groq, Ollama).
-- **39 tools** — 34 browser and DevTools tools, web search, artifacts, chat history, tool help, subagent tools and task planning. Each tool can be turned off.
+- **44 tools** — 34 browser and DevTools tools, web search, artifacts, persistent notes, file export/import, downloads listing, chat history, tool help, subagent tools, task planning and a code sandbox. Each tool can be turned off.
+- **Code sandbox** — run JavaScript or Python in an isolated extension sandbox worker (`run_code`) with stdout, result, error and timeout; Python uses bundled Pyodide with offline numpy. No access to page DOM, cookies or extension APIs. Outbound HTTP(S) network is blocked by default and can be enabled with `allowNetwork: true`: requests go through the browser HTTP stack (TLS supported) without cookies, and Python can use `urllib.request`, `http.client`, `pyodide.http.open_url`/`pyfetch`, or the `http_get`/`http_post`/`fetch_url` helpers.
+- **Persistent notes** — `notes` stores durable findings, API results, computation outputs and preferences across chats and browser sessions (list/search/read/write/append/delete, up to 100,000 characters per note).
+- **File export/import** — `artifact_export` saves chat artifacts or generated text as real files through Chrome Downloads (Downloads folder or Save As dialog), keeps inline content as a chat artifact and returns the actual saved filename (including Chrome’s `(1)` uniquify suffix, with `requestedName` kept separately), path, state and `exists`; `downloads_list` searches Chrome Downloads history via `chrome.downloads.search` with filters (`downloadId`, `text`, `state`) and pagination; `artifact_import` loads a local file back into the chat as an artifact by `downloadId` or absolute `path`/`file://` URL (with a file picker fallback) so it can be read with `artifact_read` or attached with `devtools_set_file_input`. `run_code` can attach its output as an artifact via `artifactName`.
+- **Parallel tabs** — `browser_tabs` creates multiple tabs at once, runs close/reload/navigate/back/forward/wait over `tabIds` concurrently and reads summaries in parallel.
 - **Subagents** — the AI can create multiple subagents in parallel with their own fresh context and keep working while they run (`wait_subagent` returns their results). They are shown as messages in the chat, can be expanded to inspect every step, and exited back to the main chat. Interrupted or failed subagents stay in the chat and history; the AI can list and resume them with their preserved transcript.
 - **Task plan** — for multi-step work the AI maintains a checklist with `pending / in_progress / completed / cancelled` statuses via `set_plan`. The active plan is shown above the composer; when completed it is replaced by a completed-plan card kept in the chat history. The plan is injected into the model context and saved with the chat history.
 - **Automatic context size** — the model context window is taken from the provider API when available (model list metadata, Gemini `inputTokenLimit`, OpenAI-compatible limits such as `context_length`); manual override and *Detect context via API* remain in settings.
@@ -58,7 +62,8 @@
 - **Context menu actions** — explain or translate selected text, summarize a link or the current page. The panel opens automatically and the text or URL is inserted into the input.
 - **Safety controls** — passwords and payment fields are protected; optional confirmation before clicks, typing, navigation, JavaScript/CDP and storage changes; post-action verification and a repeated-action guard.
 - **Network and forms** — block or mock API responses, and attach chat artifacts (JSON, CSV, screenshots) to file inputs up to 2 MiB.
-- **Multi-tab work** — collect short summaries of up to 5 tabs for comparison.
+- **Multi-tab work** — create several tabs at once, batch tab actions in parallel, and collect short summaries of up to 5 tabs for comparison.
+- **Data workflow** — HTTP fetch/API collection in the sandbox, numpy analysis, persistent notes, artifact export/download verification/import round trips, and structured JSON/CSV outputs.
 - **Web search** — DuckDuckGo by default, Tavily optional. Public URLs can be read without opening a tab.
 - **Bounded output** — every tool result fits a lean / balanced / full profile. Large payloads go to IndexedDB artifacts and are referenced by ID.
 - **Context you control** — full transcript kept separately from what the model sees. `/compact` adds a summary card; visible messages stay.
@@ -134,6 +139,8 @@ API keys stay in local extension storage and are never written to chat history o
 - Only open Shadow DOM is accessible; closed shadow roots are hidden by the browser.
 - File uploads are limited to 2 MiB; inputs that require a native picker may reject synthetic files.
 - Mocked network responses are limited to 100 KB.
+- Code sandbox is isolated from pages; network is disabled unless `allowNetwork: true` (requests go through the extension HTTP stack without cookies; raw Python sockets are unavailable, use `urllib.request`, `http.client`, `pyodide.http`, or `http_get`/`fetch_url`). Python uses bundled Pyodide with numpy, output is limited to 20,000 characters per stream, and runs stop at the timeout (max 60 s).
+- Notes are stored locally in extension storage and do not sync between browser profiles; exports go through Chrome Downloads and existing files are uniquified. Chrome updates the `exists` flag in downloads search at most about once every 10 seconds. Reading local files directly requires “Allow access to file URLs” in `chrome://extensions`; when disabled, `artifact_import` asks the user to choose the file.
 - Confirmation before dangerous actions is optional and off by default.
 - Some Chromium builds may block auto-loaded unpacked extensions; load `dist` manually from the extensions page.
 

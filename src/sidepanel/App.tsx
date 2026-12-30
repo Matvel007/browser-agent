@@ -5,7 +5,10 @@ import { compactSession, runAgent } from '../services/agent';
 import { contextCosts, contextToolCosts, summaryForRollback } from '../services/context';
 import { i18n, tr } from '../services/i18n';
 import { playCompletion, unlockAudio } from '../services/sound';
-import { cleanUrl, envelope } from '../services/budget';
+import { sandboxRunner } from '../services/sandbox';
+import { cleanUrl, envelope, pageItems } from '../services/budget';
+import { isToolEnabled } from '../services/tools';
+import { ARTIFACT_MAX_BYTES, getArtifact, putArtifact } from '../services/artifacts';
 import { logicalMessageCount } from '../services/transcript';
 import { Header } from './components/Header';
 import { MessageList } from './components/MessageList';
@@ -28,10 +31,38 @@ function contextDraft(payload: ContextPayload) {
 }
 
 const DANGEROUS_TOOLS = new Set(['devtools_click_element', 'devtools_type_text', 'devtools_set_value', 'devtools_set_file_input', 'devtools_press_key',
-  'devtools_evaluate_js', 'devtools_cdp', 'devtools_storage', 'devtools_navigate', 'devtools_network_intercept', 'browser_tabs']);
+  'devtools_evaluate_js', 'devtools_cdp', 'devtools_storage', 'devtools_navigate', 'devtools_network_intercept', 'browser_tabs', 'artifact_export', 'artifact_import']);
 type PendingConfirmation = { call: ToolCallRecord; resolve: (allowed: boolean) => void };
 const needsConfirmation = (call: ToolCallRecord) => DANGEROUS_TOOLS.has(call.name)
-  && !(call.name === 'browser_tabs' && ['list', 'summaries'].includes(String(call.args?.action)));
+  && !(call.name === 'browser_tabs' && ['list', 'summaries', 'wait'].includes(String(call.args?.action)));
+const MIME_BY_EXTENSION: Record<string, string> = {
+  txt: 'text/plain', log: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values',
+  json: 'application/json', xml: 'application/xml', html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript',
+  ts: 'text/typescript', tsx: 'text/typescript', jsx: 'text/javascript', py: 'text/x-python', sh: 'text/x-shellscript', sql: 'application/sql',
+  yaml: 'application/yaml', yml: 'application/yaml', toml: 'application/toml', ini: 'text/plain', svg: 'image/svg+xml', png: 'image/png',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', zip: 'application/zip',
+  gz: 'application/gzip', tar: 'application/x-tar', wasm: 'application/wasm',
+};
+function inferMimeFromName(name: string) {
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  return MIME_BY_EXTENSION[ext] || '';
+}
+function fileNameFromPath(value: string) {
+  const clean = value.split(/[?#]/)[0];
+  return clean.split(/[\\/]/).pop() || value;
+}
+function fileUrlFromPath(value: string) {
+  const trimmed = value.trim();
+  if (/^file:\/\//i.test(trimmed)) return new URL(trimmed).href;
+  const normalized = trimmed.replace(/\\/g, '/');
+  if (/^[A-Za-z]:\//.test(normalized)) {
+    const drive = normalized[0];
+    const rest = normalized.slice(2).split('/').map(part => encodeURIComponent(part)).join('/');
+    return 'file:///' + drive + ':' + rest;
+  }
+  if (normalized.startsWith('/')) return 'file://' + normalized.split('/').map(part => encodeURIComponent(part)).join('/');
+  throw new Error('Use an absolute local path or file:// URL');
+}
 interface RunTarget { id?: number; url: string }
 interface ExecuteContext { runId: string; sessionId: string; target: RunTarget; depth: number; history?: () => ChatMessage[] }
 
@@ -66,6 +97,8 @@ export const App: React.FC = () => {
   const operation = useRef<{ id: string; controller: AbortController; subRunIds: Set<string>; tasks: Set<Promise<void>> }>();
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
   const confirmationQueue = useRef<PendingConfirmation[]>([]);
+  const [filePickerHint, setFilePickerHint] = useState<string | null>(null);
+  const filePickerResolve = useRef<((file: File | null) => void) | null>(null);
   const saveQueue = useRef(Promise.resolve());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const switchVersion = useRef(0);
@@ -180,8 +213,20 @@ export const App: React.FC = () => {
     setConfirmation(rest[0] || null);
     head.resolve(allowed);
   };
+  const finishFilePick = (file: File | null) => {
+    const resolve = filePickerResolve.current;
+    filePickerResolve.current = null;
+    setFilePickerHint(null);
+    resolve?.(file);
+  };
+  const requestFilePick = (hint: string) => new Promise<File | null>(resolve => {
+    filePickerResolve.current?.(null);
+    filePickerResolve.current = resolve;
+    setFilePickerHint(hint);
+  });
   const cancel = (detach = false) => {
     if (confirmationQueue.current.length) resolveConfirmation(false, true);
+    if (filePickerResolve.current) finishFilePick(null);
     const op = operation.current;
     if (!op) return;
     op.controller.abort(); void runtime({ action: 'CANCEL_RUN', runId: op.id }).catch(() => {});
@@ -362,7 +407,213 @@ export const App: React.FC = () => {
       return envelope({ tasks, total: tasks.length, completed, activeTask: tasks.find(task => task.status === 'in_progress')?.content },
         { profile: profile as ToolProfile, summary: `Plan updated: ${completed}/${tasks.length} completed` });
     };
+    const runCodeTool = async (call: ToolCallRecord, profile: string, context: ExecuteContext): Promise<any> => {
+      if (!isToolEnabled(settingsRef.current, 'run_code')) return envelope({ error: 'Tool is disabled in settings' }, { ok: false, profile: 'lean', summary: 'Sandbox: disabled' });
+      const language = call.args?.language === 'python' ? 'python' : call.args?.language === 'javascript' ? 'javascript' : '';
+      if (!language) return envelope({ error: 'language must be javascript or python' }, { ok: false, profile: 'lean', summary: 'Sandbox: invalid language' });
+      const code = typeof call.args?.code === 'string' ? call.args.code : '';
+      if (!code.trim()) return envelope({ error: 'Required argument: code' }, { ok: false, profile: 'lean', summary: 'Sandbox: missing code' });
+      const timeoutMs = Math.min(60000, Math.max(200, Number(call.args?.timeoutMs) || 15000));
+      const result = await sandboxRunner.run(language, code, timeoutMs, op.controller.signal, call.args?.allowNetwork === true);
+      let artifact: Awaited<ReturnType<typeof putArtifact>> | undefined;
+      let artifactError = '';
+      const artifactName = typeof call.args?.artifactName === 'string' ? call.args.artifactName.trim() : '';
+      if (result.ok && artifactName) {
+        const content = result.stdout || (result.result !== undefined ? JSON.stringify(result.result, null, 2) : '');
+        const mime = /\.json$/i.test(artifactName) ? 'application/json' : /\.csv$/i.test(artifactName) ? 'text/csv' : /\.html?$/i.test(artifactName) ? 'text/html' : 'text/plain';
+        try { artifact = await putArtifact(new Blob([content], { type: mime }), artifactName, context.sessionId); }
+        catch (err: any) { artifactError = String(err?.message || err); }
+      }
+      const data = artifactError ? { ...result, artifactError } : result;
+      return envelope(data, { ok: result.ok, profile: profile as ToolProfile, artifact,
+        summary: result.ok ? `${language} code executed` : `${language} code failed`,
+        next: artifact ? `artifact_export {artifactId:"${artifact.id}"} to save the file to disk` : undefined });
+    };
+    const sanitizeFileName = (value: unknown, fallback: string) => {
+      const raw = typeof value === 'string' && value.trim() ? value.trim() : fallback;
+      const safe = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').replace(/\s+/g, ' ').slice(0, 150).trim();
+      return safe || fallback;
+    };
+    const isFileSchemeAllowed = () => new Promise<boolean>(resolve => {
+      if (typeof chrome === 'undefined' || !chrome.extension?.isAllowedFileSchemeAccess) { resolve(true); return; }
+      try { chrome.extension.isAllowedFileSchemeAccess(allowed => resolve(Boolean(allowed))); }
+      catch { resolve(true); }
+    });
+    const searchDownloads = (query: chrome.downloads.DownloadQuery): Promise<chrome.downloads.DownloadItem[]> => new Promise((resolve, reject) => {
+      if (typeof chrome === 'undefined' || !chrome.downloads?.search) { reject(new Error('Downloads API is unavailable')); return; }
+      chrome.downloads.search(query, items => {
+        const lastError = chrome.runtime.lastError;
+        if (lastError) reject(new Error(lastError.message)); else resolve(items || []);
+      });
+    });
+    const downloadItemView = (item: chrome.downloads.DownloadItem) => ({
+      downloadId: item.id,
+      fileName: item.filename.split(/[\\/]/).pop() || item.filename,
+      path: item.filename,
+      url: item.finalUrl || item.url,
+      state: item.state,
+      exists: item.exists,
+      bytesReceived: item.bytesReceived,
+      totalBytes: item.totalBytes,
+      fileSize: item.fileSize,
+      mime: item.mime,
+      paused: item.paused,
+      danger: item.danger,
+      error: item.error,
+      startTime: item.startTime,
+      endTime: item.endTime,
+    });
+    const downloadBlob = (blob: Blob, filename: string, saveAs: boolean): Promise<number> => new Promise((resolve, reject) => {
+      if (typeof chrome === 'undefined' || !chrome.downloads?.download) { reject(new Error('Downloads API is unavailable')); return; }
+      const url = URL.createObjectURL(blob);
+      chrome.downloads.download({ url, filename, saveAs, conflictAction: 'uniquify' }, id => {
+        const lastError = chrome.runtime.lastError;
+        if (lastError || id == null) { URL.revokeObjectURL(url); reject(new Error(lastError?.message || 'Download failed')); return; }
+        let settled = false;
+        const cleanup = () => { URL.revokeObjectURL(url); chrome.downloads.onChanged.removeListener(onChanged); clearTimeout(timer); };
+        const finish = (ok: boolean, error?: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (ok) resolve(id); else reject(new Error(error || 'Download interrupted'));
+        };
+        const onChanged = (delta: chrome.downloads.DownloadDelta) => {
+          if (delta.id !== id || !delta.state?.current) return;
+          if (delta.state.current === 'complete') finish(true);
+          else if (delta.state.current === 'interrupted') finish(false, delta.error?.current ? `Download interrupted: ${delta.error.current}` : 'Download interrupted');
+        };
+        chrome.downloads.onChanged.addListener(onChanged);
+        const timer = setTimeout(() => finish(true), 60000);
+      });
+    });
+    const exportArtifactTool = async (call: ToolCallRecord, profile: string, context: ExecuteContext): Promise<any> => {
+      if (!isToolEnabled(settingsRef.current, 'artifact_export')) return envelope({ error: 'Tool is disabled in settings' }, { ok: false, profile: 'lean', summary: 'Export: disabled' });
+      const artifactId = typeof call.args?.artifactId === 'string' ? call.args.artifactId.trim() : '';
+      const content = typeof call.args?.content === 'string' ? call.args.content : undefined;
+      if (artifactId && content !== undefined) return envelope({ error: 'Provide either artifactId or content, not both' }, { ok: false, profile: 'lean', summary: 'Export: ambiguous input' });
+      if (!artifactId && content === undefined) return envelope({ error: 'Provide artifactId or content' }, { ok: false, profile: 'lean', summary: 'Export: missing content' });
+      const saveAs = call.args?.saveAs === true;
+      try {
+        let blob: Blob, fallback: string;
+        let artifact: Awaited<ReturnType<typeof putArtifact>> | undefined;
+        if (artifactId) {
+          const row = await getArtifact(artifactId, context.sessionId);
+          blob = row.blob; fallback = row.name || 'artifact.bin';
+          artifact = { id: row.id, name: row.name, mime: row.mime, bytes: row.bytes, sha256: row.sha256, createdAt: row.createdAt,
+            expiresAt: row.expiresAt, sessionId: row.sessionId };
+        } else {
+          const mime = typeof call.args?.mime === 'string' && call.args.mime.trim() ? call.args.mime.trim() : 'text/plain';
+          blob = new Blob([content ?? ''], { type: mime });
+          fallback = mime.includes('json') ? 'result.json' : mime.startsWith('text/csv') ? 'result.csv' : 'result.txt';
+        }
+        const requestedName = sanitizeFileName(call.args?.name, fallback);
+        if (!artifactId) {
+          try { artifact = await putArtifact(blob, requestedName, context.sessionId); }
+          catch { artifact = undefined; }
+        }
+        const downloadId = await downloadBlob(blob, requestedName, saveAs);
+        const [item] = await searchDownloads({ id: downloadId }).catch(() => []);
+        const download = item ? downloadItemView(item) : undefined;
+        const fileName = download?.fileName || requestedName;
+        const renamed = Boolean(download && fileName !== requestedName);
+        return envelope({ downloadId, fileName, requestedName, renamed, path: download?.path, state: download?.state, exists: download?.exists,
+          bytes: blob.size, mime: blob.type, saveAs, download },
+        { profile: profile as ToolProfile, artifact, summary: renamed ? `Exported as ${fileName} (requested ${requestedName})` : `Exported ${fileName}`,
+          next: artifact ? `Reuse artifactId ${artifact.id} in devtools_set_file_input or artifact_read` : undefined });
+      } catch (err: any) {
+        return envelope({ error: String(err?.message || err) }, { ok: false, profile: 'lean', summary: 'Export failed' });
+      }
+    };
+    const importArtifactTool = async (call: ToolCallRecord, profile: string, context: ExecuteContext): Promise<any> => {
+      if (!isToolEnabled(settingsRef.current, 'artifact_import')) return envelope({ error: 'Tool is disabled in settings' }, { ok: false, profile: 'lean', summary: 'Import: disabled' });
+      const downloadId = typeof call.args?.downloadId === 'number' && Number.isFinite(call.args.downloadId) ? call.args.downloadId : undefined;
+      const rawPath = typeof call.args?.path === 'string' ? call.args.path.trim() : '';
+      if (downloadId == null && !rawPath) return envelope({ error: 'Provide path or downloadId' }, { ok: false, profile: 'lean', summary: 'Import: missing source' });
+      let sourceUrl = '', sourceDisplay = '', fallbackName = 'imported-file';
+      try {
+        if (downloadId != null) {
+          const [item] = await searchDownloads({ id: downloadId });
+          if (!item) throw new Error(`Download not found: ${downloadId}`);
+          if (item.state !== 'complete') throw new Error(`Download ${downloadId} is not complete (state: ${item.state})`);
+          if (!item.exists) throw new Error(`Downloaded file does not exist on disk: ${item.filename}`);
+          sourceDisplay = item.filename;
+          sourceUrl = fileUrlFromPath(item.filename);
+          fallbackName = fileNameFromPath(item.filename) || 'downloaded-file';
+        } else if (/^file:\/\//i.test(rawPath)) {
+          const url = new URL(rawPath);
+          sourceUrl = url.href;
+          sourceDisplay = decodeURIComponent(url.pathname);
+          fallbackName = fileNameFromPath(sourceDisplay) || 'imported-file';
+        } else {
+          sourceUrl = fileUrlFromPath(rawPath);
+          sourceDisplay = rawPath;
+          fallbackName = fileNameFromPath(rawPath) || 'imported-file';
+        }
+      } catch (err: any) {
+        return envelope({ error: String(err?.message || err) }, { ok: false, profile: 'lean', summary: 'Import: invalid source' });
+      }
+      let blob: Blob | undefined;
+      let readError = '';
+      if (await isFileSchemeAllowed()) {
+        try {
+          const response = await fetch(sourceUrl);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          blob = await response.blob();
+        } catch (err: any) {
+          readError = String(err?.message || err);
+        }
+      } else readError = 'File URL access is disabled in chrome://extensions (Allow access to file URLs)';
+      if (!blob) {
+        const picked = await requestFilePick(tr('Не удалось прочитать файл с диска напрямую. Выберите файл для импорта в чат:', 'Could not read the file from disk directly. Choose a file to import into the chat:') + (readError ? ` ${readError}` : ''));
+        if (!picked) return envelope({ error: readError ? `Could not read file: ${readError}` : 'Import cancelled' }, { ok: false, profile: 'lean', summary: 'Import: cancelled' });
+        blob = picked;
+        fallbackName = picked.name || fallbackName;
+        sourceDisplay = picked.name || sourceDisplay;
+      }
+      try {
+        if (blob.size > ARTIFACT_MAX_BYTES) throw new Error('File exceeds the 8 MiB artifact limit');
+        const name = sanitizeFileName(call.args?.name, fallbackName);
+        const explicitMime = typeof call.args?.mime === 'string' ? call.args.mime.trim() : '';
+        let mime = explicitMime || inferMimeFromName(name) || (blob.type && blob.type !== 'application/octet-stream' ? blob.type : '');
+        if (!mime) {
+          const sample = new Uint8Array(await blob.slice(0, 4096).arrayBuffer());
+          if (!sample.includes(0)) {
+            try { new TextDecoder('utf-8', { fatal: true }).decode(sample); mime = 'text/plain'; } catch {}
+          }
+          mime = mime || 'application/octet-stream';
+        }
+        const artifact = await putArtifact(new Blob([await blob.arrayBuffer()], { type: mime }), name, context.sessionId);
+        return envelope({ imported: true, name: artifact.name, path: sourceDisplay || undefined, source: downloadId != null ? 'download' : 'path',
+          bytes: artifact.bytes, mime: artifact.mime },
+        { profile: profile as ToolProfile, artifact, summary: `Imported ${artifact.name}`,
+          next: `Use artifact_read {id:"${artifact.id}"} or devtools_set_file_input {artifactId:"${artifact.id}"}` });
+      } catch (err: any) {
+        return envelope({ error: String(err?.message || err) }, { ok: false, profile: 'lean', summary: 'Import failed' });
+      }
+    };
+    const downloadsListTool = async (call: ToolCallRecord, profile: string): Promise<any> => {
+      if (!isToolEnabled(settingsRef.current, 'downloads_list')) return envelope({ error: 'Tool is disabled in settings' }, { ok: false, profile: 'lean', summary: 'Downloads: disabled' });
+      try {
+        const query: chrome.downloads.DownloadQuery = { orderBy: ['-startTime'], limit: 1000 };
+        if (typeof call.args?.downloadId === 'number' && Number.isFinite(call.args.downloadId)) query.id = call.args.downloadId;
+        if (['in_progress', 'interrupted', 'complete'].includes(call.args?.state)) query.state = call.args.state;
+        const items = await searchDownloads(query);
+        const text = typeof call.args?.text === 'string' ? call.args.text.trim().toLowerCase() : '';
+        const filtered = items
+          .filter(item => !text || `${item.filename}\n${item.url}\n${item.finalUrl || ''}`.toLowerCase().includes(text))
+          .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+        const rows = filtered.map(downloadItemView);
+        const page = pageItems(rows, call.args?.cursor, call.args?.limit || 10);
+        const counts = { complete: 0, in_progress: 0, interrupted: 0 };
+        for (const item of filtered) counts[item.state] = (counts[item.state] || 0) + 1;
+        return envelope({ ...page, counts }, { profile: profile as ToolProfile, summary: `Downloads: ${filtered.length}` });
+      } catch (err: any) {
+        return envelope({ error: String(err?.message || err) }, { ok: false, profile: 'lean', summary: 'Downloads: failed' });
+      }
+    };
     const executeToolCall = async (call: ToolCallRecord, profile: string, context: ExecuteContext): Promise<any> => {
+      if (call.name === 'run_code') return runCodeTool(call, profile, context);
+      if (call.name === 'downloads_list') return downloadsListTool(call, profile);
       if (call.name === 'set_plan') {
         if (context.depth > 0) return envelope({ error: 'Subagents cannot update the main plan' }, { ok: false, profile: 'lean', summary: 'Plan update blocked' });
         return setPlan(call, profile);
@@ -379,6 +630,8 @@ export const App: React.FC = () => {
         if (!allowed) return envelope({ error: tr('Действие отклонено пользователем.', 'Action denied by the user.') },
           { ok: false, profile: 'lean', summary: `${call.name}: denied` });
       }
+      if (call.name === 'artifact_export') return exportArtifactTool(call, profile, context);
+      if (call.name === 'artifact_import') return importArtifactTool(call, profile, context);
       const response = await runtime({ action: 'EXECUTE_DEVTOOLS_TOOL', payload: { tabId: context.target.id ?? activeTabRef.current?.id, toolName: call.name,
         args: { ...call.args, profile: call.args.profile || profile }, runId: context.runId, sessionId: context.sessionId,
         history: call.name === 'history_read' ? context.history?.() : undefined } });
@@ -474,6 +727,16 @@ export const App: React.FC = () => {
         <div className="confirm-actions">
           <button type="button" className="button" onClick={() => resolveConfirmation(false)}>{tr('Отклонить', 'Deny')}</button>
           <button type="button" className="button primary" onClick={() => resolveConfirmation(true)}>{tr('Разрешить', 'Allow')}</button>
+        </div>
+      </div>
+    </div>}
+    {filePickerHint !== null && <div className="modal-root">
+      <div className="confirm-panel" role="dialog" aria-modal="true" aria-labelledby="import-file-title">
+        <h3 id="import-file-title">{tr('Импорт файла', 'Import file')}</h3>
+        <p>{filePickerHint}</p>
+        <input type="file" onChange={event => { finishFilePick(event.target.files?.[0] || null); event.target.value = ''; }} />
+        <div className="confirm-actions">
+          <button type="button" className="button" onClick={() => finishFilePick(null)}>{tr('Отмена', 'Cancel')}</button>
         </div>
       </div>
     </div>}

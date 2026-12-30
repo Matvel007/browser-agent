@@ -4,6 +4,7 @@ import { envelope, pageItems, PROFILES, serializeArtifact } from './budget';
 import { devtools } from './devtools';
 import { isToolEnabled, TOOLS } from './tools';
 import { publicUrl, webRead, webSearch } from './search';
+import { appendNote, deleteNote, listNotes, readNote, writeNote } from './notes';
 import { groupTranscript } from './transcript';
 
 export interface ToolContext { tabId?: number; sessionId: string; runId: string; signal: AbortSignal; history?: ChatMessage[] }
@@ -125,32 +126,136 @@ export async function executeTool(name: string, args: any, settings: AppSettings
       }
       case 'web_search': result = await webSearch(settings, args, context.signal); break;
       case 'web_read': result = await webRead(args, context.signal); break;
+      case 'notes': {
+        const id = typeof args.id === 'string' ? args.id.trim() : '';
+        switch (args.action) {
+          case 'list': {
+            const notes = await listNotes(typeof args.text === 'string' ? args.text : '');
+            result = pageItems(notes.map(note => ({ id: note.id, title: note.title, tags: note.tags, updatedAt: note.updatedAt, chars: note.content.length,
+              preview: note.content.slice(0, 300) })), args.cursor, args.limit || 10);
+            break;
+          }
+          case 'read': {
+            if (!id) throw new Error('id required');
+            result = await readNote(id);
+            break;
+          }
+          case 'write': {
+            if (!id && args.content == null && args.title == null) throw new Error('title or content required');
+            result = await writeNote({ id: id || undefined, title: typeof args.title === 'string' ? args.title : undefined,
+              content: typeof args.content === 'string' ? args.content : undefined, tags: Array.isArray(args.tags) ? args.tags : undefined });
+            break;
+          }
+          case 'append': {
+            if (!id) throw new Error('id required');
+            if (typeof args.content !== 'string') throw new Error('content required');
+            result = await appendNote(id, args.content);
+            break;
+          }
+          case 'delete': {
+            if (!id) throw new Error('id required');
+            await deleteNote(id);
+            result = { deletedId: id };
+            break;
+          }
+          default: throw new Error('Unknown notes action');
+        }
+        break;
+      }
       case 'browser_tabs': {
         const targetId = args.tabId ?? tabId;
+        const requestedIds: number[] = (Array.isArray(args.tabIds) ? args.tabIds : [])
+          .filter((value: unknown): value is number => typeof value === 'number' && Number.isInteger(value)).slice(0, 12);
+        const ids: number[] = requestedIds.length ? requestedIds : typeof targetId === 'number' ? [targetId] : [];
+        const runForEach = (targetIds: number[], operation: (id: number) => Promise<Record<string, any>>) =>
+          Promise.all(targetIds.map(async id => {
+            try { return { tabId: id, ok: true, ...(await operation(id)) }; }
+            catch (err: any) { return { tabId: id, ok: false, error: String(err?.message || err) }; }
+          }));
         switch (args.action) {
-          case 'list': result = pageItems((await chrome.tabs.query({ currentWindow: true })).map(t => ({ id: t.id, title: t.title, url: t.url, active: t.active })), args.cursor, args.limit); break;
-          case 'create': { const tab = await chrome.tabs.create({ url: publicUrl(args.url), active: true }); result = { selectedTabId: tab.id, url: tab.url }; break; }
+          case 'list': result = pageItems((await chrome.tabs.query({ currentWindow: true })).map(t => ({ id: t.id, title: t.title, url: t.url, active: t.active, status: t.status })), args.cursor, args.limit); break;
+          case 'create': {
+            if (Array.isArray(args.urls)) {
+              const urls: string[] = args.urls.filter((url: unknown): url is string => typeof url === 'string').slice(0, 12);
+              if (!urls.length) throw new Error('urls must contain at least one URL');
+              const tabs = await Promise.all(urls.map(async (url: string) => {
+                try { const safe = publicUrl(url); const tab = await chrome.tabs.create({ url: safe, active: false }); return { tabId: tab.id, url: tab.url || safe, ok: true }; }
+                catch (err: any) { return { url, ok: false, error: String(err?.message || err) }; }
+              }));
+              result = { tabs, tabIds: tabs.filter(tab => tab.tabId != null).map(tab => tab.tabId), total: tabs.length };
+            } else {
+              if (typeof args.url !== 'string' || !args.url.trim()) throw new Error('url or urls required');
+              const tab = await chrome.tabs.create({ url: publicUrl(args.url), active: true });
+              result = { selectedTabId: tab.id, url: tab.url };
+            }
+            break;
+          }
           case 'select': {
             if (targetId == null) throw new Error('tabId required');
             const tab = await chrome.tabs.update(targetId, { active: true });
             result = { selectedTabId: tab?.id, url: tab?.url }; break;
           }
-          case 'close': if (targetId == null) throw new Error('tabId required'); await chrome.tabs.remove(targetId); result = { closedTabId: targetId }; break;
-          case 'reload': if (targetId == null) throw new Error('tabId required'); await chrome.tabs.reload(targetId); result = { reloadedTabId: targetId }; break;
-          case 'back': await chrome.tabs.goBack(targetId); result = { navigation: 'back' }; break;
-          case 'forward': await chrome.tabs.goForward(targetId); result = { navigation: 'forward' }; break;
+          case 'close': {
+            if (!ids.length) throw new Error('tabId or tabIds required');
+            const rows = await runForEach(ids, async id => { await chrome.tabs.remove(id); return {}; });
+            result = ids.length === 1 && rows[0].ok ? { closedTabId: ids[0] } : { closedTabIds: rows.filter(row => row.ok).map(row => row.tabId), results: rows };
+            break;
+          }
+          case 'reload': {
+            if (!ids.length) throw new Error('tabId or tabIds required');
+            const rows = await runForEach(ids, async id => { await chrome.tabs.reload(id); return {}; });
+            result = ids.length === 1 && rows[0].ok ? { reloadedTabId: ids[0] } : { reloadedTabIds: rows.filter(row => row.ok).map(row => row.tabId), results: rows };
+            break;
+          }
+          case 'navigate': {
+            if (!ids.length) throw new Error('tabId or tabIds required');
+            const urls: string[] = Array.isArray(args.urls) ? args.urls.filter((url: unknown): url is string => typeof url === 'string') : [];
+            const entries: { tabId: number; url: string }[] = ids.map((id: number, index: number) => ({ tabId: id, url: urls.length ? urls[index] : typeof args.url === 'string' ? args.url : '' }));
+            if (entries.some(entry => !entry.url)) throw new Error('url or matching urls required');
+            const tabs = await Promise.all(entries.map(async (entry: { tabId: number; url: string }) => {
+              try { const safe = publicUrl(entry.url); const tab = await chrome.tabs.update(entry.tabId, { url: safe }); return { tabId: entry.tabId, ok: true, url: tab?.url || safe }; }
+              catch (err: any) { return { tabId: entry.tabId, ok: false, url: entry.url, error: String(err?.message || err) }; }
+            }));
+            result = { tabs, tabIds: tabs.filter(tab => tab.ok).map(tab => tab.tabId), total: tabs.length };
+            break;
+          }
+          case 'back': {
+            if (!ids.length) throw new Error('tabId or tabIds required');
+            const rows = await runForEach(ids, async id => { await chrome.tabs.goBack(id); return {}; });
+            result = { navigation: 'back', results: rows };
+            break;
+          }
+          case 'forward': {
+            if (!ids.length) throw new Error('tabId or tabIds required');
+            const rows = await runForEach(ids, async id => { await chrome.tabs.goForward(id); return {}; });
+            result = { navigation: 'forward', results: rows };
+            break;
+          }
+          case 'wait': {
+            if (!ids.length) throw new Error('tabId or tabIds required');
+            const deadline = Date.now() + Math.min(30000, Math.max(100, Number(args.timeoutMs) || 10000));
+            const tabs = await Promise.all(ids.map(async (id: number) => {
+              while (Date.now() < deadline) {
+                try {
+                  const tab = await chrome.tabs.get(id);
+                  if (tab.status === 'complete') return { tabId: id, ok: true, status: 'complete', url: tab.url };
+                } catch (err: any) { return { tabId: id, ok: false, error: String(err?.message || err) }; }
+                await abortableDelay(200, context.signal);
+              }
+              return { tabId: id, ok: false, error: 'Timed out waiting for tab load' };
+            }));
+            result = { tabs, tabIds: tabs.filter(tab => tab.ok).map(tab => tab.tabId), timedOut: tabs.some(tab => !tab.ok && /Timed out/.test(tab.error || '')) };
+            break;
+          }
           case 'summaries': {
-            const ids = (Array.isArray(args.tabIds) ? args.tabIds : (await chrome.tabs.query({ currentWindow: true })).map(tab => tab.id))
+            const summaryIds: number[] = (Array.isArray(args.tabIds) ? args.tabIds : (await chrome.tabs.query({ currentWindow: true })).map(tab => tab.id))
               .filter((id: number | undefined): id is number => typeof id === 'number').slice(0, 5);
-            const tabs = [];
-            for (const id of ids) {
+            const tabs = await Promise.all(summaryIds.map(async (id: number) => {
               try {
                 const summary = await devtools.getPageSummary(id);
-                tabs.push({ tabId: id, title: summary.title, url: summary.url, content: summary.content.slice(0, 4000), contentLength: summary.contentLength });
-              } catch (err: any) {
-                tabs.push({ tabId: id, error: String(err?.message || err) });
-              }
-            }
+                return { tabId: id, title: summary.title, url: summary.url, content: summary.content.slice(0, 4000), contentLength: summary.contentLength };
+              } catch (err: any) { return { tabId: id, error: String(err?.message || err) }; }
+            }));
             result = { tabs, total: tabs.length };
             break;
           }

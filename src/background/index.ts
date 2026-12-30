@@ -166,7 +166,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const result = await executeTool(payload.toolName, payload.args || {}, await getSettings(), { tabId: run.tabId, sessionId: run.sessionId, runId: payload.runId, signal: stepSignal,
           history: payload.toolName === 'history_read' && Array.isArray(payload.history) ? payload.history : undefined });
         if (payload.toolName === 'browser_tabs' && result.ok && result.data?.selectedTabId != null) run.tabId = result.data.selectedTabId;
-        if (payload.toolName === 'browser_tabs' && result.ok && result.data?.closedTabId === run.tabId) run.tabId = undefined;
+        if (payload.toolName === 'browser_tabs' && result.ok && (result.data?.closedTabId === run.tabId || result.data?.closedTabIds?.includes(run.tabId))) run.tabId = undefined;
         return { result };
       })()); break;
     }

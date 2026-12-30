@@ -1,7 +1,7 @@
 import { ArtifactRef } from '../types';
 
 const DB_NAME = 'browser-agent-data';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 export const ARTIFACT_MAX_BYTES = 8 * 1024 * 1024;
 const STORE_MAX_BYTES = 64 * 1024 * 1024;
 const TTL = 7 * 86400000;
@@ -15,6 +15,7 @@ export function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('artifacts')) db.createObjectStore('artifacts', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('session_meta')) db.createObjectStore('session_meta', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'id' });
     };
     request.onsuccess = () => {
       const db = request.result;

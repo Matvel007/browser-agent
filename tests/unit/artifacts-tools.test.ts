@@ -9,6 +9,7 @@ beforeEach(async () => {
   await dbRequest('artifacts', 'readwrite', store => store.clear());
   await dbRequest('sessions', 'readwrite', store => store.clear());
   await dbRequest('session_meta', 'readwrite', store => store.clear());
+  await dbRequest('notes', 'readwrite', store => store.clear());
 });
 const context = () => ({ sessionId: 's1', runId: 'r1', signal: new AbortController().signal });
 
@@ -71,7 +72,40 @@ describe('artifacts and execution boundary', () => {
     expect(() => validateArguments('wait_subagent', { timeoutMs: 1000 })).not.toThrow();
     expect(() => validateArguments('set_plan', { tasks: [{ content: 'Inspect page', status: 'in_progress' }] })).not.toThrow();
     expect(() => validateArguments('set_plan', {})).toThrow('tasks');
+    expect(() => validateArguments('run_code', { language: 'javascript', code: 'return 1+1' })).not.toThrow();
+    expect(() => validateArguments('run_code', { language: 'python', code: 'print(1)' })).not.toThrow();
+    expect(() => validateArguments('run_code', { language: 'javascript', code: 'return 1', allowNetwork: true })).not.toThrow();
+    expect(() => validateArguments('run_code', { language: 'python', code: 'print(1)', artifactName: 'result.json' })).not.toThrow();
+    expect(() => validateArguments('artifact_export', { content: 'hello', name: 'hello.txt' })).not.toThrow();
+    expect(() => validateArguments('artifact_import', { path: '/tmp/file.txt' })).not.toThrow();
+    expect(() => validateArguments('artifact_import', { downloadId: 1 })).not.toThrow();
+    expect(() => validateArguments('downloads_list', { text: 'hello' })).not.toThrow();
+    expect(() => validateArguments('downloads_list', { state: 'complete', limit: 5 })).not.toThrow();
+    expect(() => validateArguments('notes', { action: 'write', title: 'Note', content: 'Body' })).not.toThrow();
+    expect(() => validateArguments('browser_tabs', { action: 'create', urls: ['https://example.com'] })).not.toThrow();
+    expect(() => validateArguments('browser_tabs', { action: 'navigate', tabIds: [1], urls: ['https://example.com'] })).not.toThrow();
+    expect(() => validateArguments('browser_tabs', { action: 'wait', tabIds: [1], timeoutMs: 1000 })).not.toThrow();
     expect(() => validateArguments('devtools_evaluate_js', { code: '1', projection: [123] })).toThrow('array item');
+  });
+  it('stores persistent notes with search, append, update and delete', async () => {
+    const created = await executeTool('notes', { action: 'write', title: 'API findings', content: 'alpha', tags: ['research'] }, DEFAULT_SETTINGS, { ...context(), sessionId: 'notes-a' });
+    expect(created.ok).toBe(true);
+    const id = created.data.id;
+    const appended = await executeTool('notes', { action: 'append', id, content: 'beta' }, DEFAULT_SETTINGS, { ...context(), sessionId: 'notes-b' });
+    expect(appended.data.content).toBe('alpha\nbeta');
+    const read = await executeTool('notes', { action: 'read', id }, DEFAULT_SETTINGS, context());
+    expect(read.data.title).toBe('API findings');
+    const list = await executeTool('notes', { action: 'list', text: 'beta' }, DEFAULT_SETTINGS, context());
+    expect(list.data.items[0].id).toBe(id);
+    expect(list.data.items[0].preview).toContain('beta');
+    const updated = await executeTool('notes', { action: 'write', id, title: 'Renamed' }, DEFAULT_SETTINGS, context());
+    expect(updated.data.title).toBe('Renamed');
+    expect(updated.data.content).toBe('alpha\nbeta');
+    expect(updated.data.tags).toEqual(['research']);
+    const removed = await executeTool('notes', { action: 'delete', id }, DEFAULT_SETTINGS, context());
+    expect(removed.ok).toBe(true);
+    const missing = await executeTool('notes', { action: 'read', id }, DEFAULT_SETTINGS, context());
+    expect(missing.ok).toBe(false);
   });
   it('blocks private and loopback hosts for public fetches but keeps local tabs usable', () => {
     expect(() => publicUrl('http://127.0.0.1:8080', { allowPrivate: false })).toThrow('private');

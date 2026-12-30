@@ -21,7 +21,7 @@ const test = base.extend<{ extension: { context: BrowserContext; page: Page; fix
     const directory = await mkdtemp(join(tmpdir(), 'browser-agent-e2e-'));
     const extensionPath = resolve('dist');
     const context = await chromium.launchPersistentContext(directory, { ...(process.env.BROWSER_AGENT_BROWSER ? { executablePath: process.env.BROWSER_AGENT_BROWSER } : { channel: 'chromium' }), headless: true,
-      args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`], viewport: { width: 390, height: 844 } });
+      args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`], downloadsPath: join(directory, 'downloads'), viewport: { width: 390, height: 844 } });
     try {
       const isAgentWorker = (worker: Worker) => /^chrome-extension:\/\//.test(worker.url()) && worker.url().endsWith('/background.js');
       const worker = context.serviceWorkers().find(isAgentWorker) || await context.waitForEvent('serviceworker', { predicate: isAgentWorker });
@@ -193,6 +193,162 @@ test('AI plan is visible and updated with task statuses', async ({ extension: { 
   await page.getByRole('button').filter({ has: page.getByText('Составь план и выполни', { exact: true }) }).click();
   await expect(page.locator('.message-list .plan-card')).toContainText('Проверить страницу');
   await expect(page.locator('.plan-panel')).toHaveCount(0);
+});
+
+test('code sandbox runs JavaScript, Python and enforces timeouts', async ({ extension: { context, page } }) => {
+  let step = 0;
+  const results: any[] = [];
+  await context.route('https://sandbox.test/**', route => route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ answer: 42 }) }));
+  await context.route('https://routerai.ru/api/v1/chat/completions', async route => {
+    const body = route.request().postDataJSON();
+    const messages: any[] = body.messages || [];
+    step++;
+    if (step > 1) {
+      const lastTool = [...messages].reverse().find((message: any) => message.role === 'tool');
+      results.push(JSON.parse(lastTool.content));
+    }
+    if (step === 1) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'sandbox1', function: { name: 'run_code', arguments: JSON.stringify({ language: 'javascript', code: 'console.log("js", 2+2); return { sum: 3 * 3 };' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 2) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'sandbox2', function: { name: 'run_code', arguments: JSON.stringify({ language: 'python', code: 'import math\nprint("py", math.sqrt(16))\n6 * 7' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 3) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'sandbox3', function: { name: 'run_code', arguments: JSON.stringify({ language: 'javascript', code: 'while (true) {}', timeoutMs: 400 }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 4) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'sandbox4', function: { name: 'run_code', arguments: JSON.stringify({ language: 'javascript', code: 'return await (await fetch("https://sandbox.test/data.json")).json();' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 5) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'sandbox5', function: { name: 'run_code', arguments: JSON.stringify({ language: 'javascript', allowNetwork: true, code: 'return await (await fetch("https://sandbox.test/data.json")).json();' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Sandbox done.' }, finish_reason: 'stop' }] }]) });
+    }
+  });
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  await input.fill('Проверь песочницу'); await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await expect(page.locator('.message-list')).toContainText('Sandbox done.', { timeout: 25000 });
+  expect(results.map(result => result.ok)).toEqual([true, true, false, false, true]);
+  expect(results[0].data.stdout).toContain('js 4');
+  expect(results[0].data.result.sum).toBe(9);
+  expect(results[1].data.stdout).toContain('py 4.0');
+  expect(String(results[1].data.result)).toBe('42');
+  expect(results[2].data.timedOut).toBe(true);
+  expect(results[2].data.error).toContain('timed out');
+  expect(results[3].data.error).toContain('Network access is disabled');
+  expect(results[4].data.result.answer).toBe(42);
+});
+
+test('code sandbox Python uses numpy and the HTTP bridge; notes persist', async ({ extension: { context, page } }) => {
+  let step = 0;
+  const results: any[] = [];
+  await context.route('https://sandbox.test/**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ answer: 42 }) }));
+  await context.route('https://routerai.ru/api/v1/chat/completions', async route => {
+    const body = route.request().postDataJSON();
+    const messages: any[] = body.messages || [];
+    step++;
+    if (step > 1) {
+      const lastTool = [...messages].reverse().find((message: any) => message.role === 'tool');
+      results.push(JSON.parse(lastTool.content));
+    }
+    if (step === 1) {
+      const code = 'import http.client, json, urllib.request\nimport numpy as np\ndata = json.loads(urllib.request.urlopen("https://sandbox.test/data.json").read())\nprint(int(np.sum(np.array([1, 2, 3, 4]))), data["answer"])\nconn = http.client.HTTPSConnection("sandbox.test", timeout=5)\nconn.request("GET", "/data.json")\nresp = conn.getresponse()\nprint("hc", resp.status, json.loads(resp.read())["answer"])';
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'numpy1', function: { name: 'run_code', arguments: JSON.stringify({ language: 'python', allowNetwork: true, artifactName: 'analysis.txt', code }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 2) {
+      const lastTool = [...messages].reverse().find((message: any) => message.role === 'tool');
+      const artifactId = JSON.parse(lastTool.content).artifact.id;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'export1', function: { name: 'artifact_export', arguments: JSON.stringify({ artifactId, name: 'exported-analysis.txt' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 3) {
+      const lastTool = [...messages].reverse().find((message: any) => message.role === 'tool');
+      const downloadId = JSON.parse(lastTool.content).data.downloadId;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'downloads1', function: { name: 'downloads_list', arguments: JSON.stringify({ downloadId }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 4) {
+      const downloadId = results[1].data.downloadId;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'import1', function: { name: 'artifact_import', arguments: JSON.stringify({ downloadId }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 5) {
+      const path = results[1].data.path;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'import2', function: { name: 'artifact_import', arguments: JSON.stringify({ path, name: 'from-disk.txt' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (step === 6) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'export2', function: { name: 'artifact_export', arguments: JSON.stringify({ name: 'inline-report.txt', content: 'saved inline' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Data done.' }, finish_reason: 'stop' }] }]) });
+    }
+  });
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  await input.fill('Собери данные и посчитай'); await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await expect(page.locator('.message-list')).toContainText('Data done.', { timeout: 25000 });
+  expect(results[0].ok).toBe(true);
+  expect(results[0].data.stdout).toContain('10 42');
+  expect(results[0].data.stdout).toContain('hc 200 42');
+  expect(results[0].artifact.name).toBe('analysis.txt');
+  expect(results[1].ok).toBe(true);
+  expect(results[1].data.requestedName).toBe('exported-analysis.txt');
+  expect(results[1].data.fileName).toBe(results[1].data.path.split('/').pop());
+  expect(results[1].data.renamed).toBe(results[1].data.fileName !== results[1].data.requestedName);
+  expect(results[1].data.downloadId).toBeGreaterThan(0);
+  expect(results[1].data.download.state).toBe('complete');
+  expect(results[1].data.download.exists).toBe(true);
+  expect(results[2].ok).toBe(true);
+  expect(results[2].data.total).toBe(1);
+  expect(results[2].data.items[0].downloadId).toBe(results[1].data.downloadId);
+  expect(results[2].data.items[0].state).toBe('complete');
+  expect(results[2].data.items[0].exists).toBe(true);
+  expect(results[1].artifact.name).toBe('analysis.txt');
+  expect(results[2].ok).toBe(true);
+  expect(results[2].data.items[0].fileName).toBe(results[1].data.fileName);
+  expect(results[2].data.items[0].path).toBe(results[1].data.path);
+  expect(results[2].data.items[0].path).toContain('/downloads/');
+  expect(results[3].ok).toBe(true);
+  expect(results[3].data.source).toBe('download');
+  expect(results[3].artifact.name).toBe(results[1].data.fileName);
+  expect(results[3].artifact.bytes).toBe(results[1].data.bytes);
+  expect(results[3].data.path).toBe(results[1].data.path);
+  expect(results[4].ok).toBe(true);
+  expect(results[4].data.source).toBe('path');
+  expect(results[4].artifact.name).toBe('from-disk.txt');
+  expect(results[4].artifact.sha256).toBe(results[3].artifact.sha256);
+  expect(results[5].ok).toBe(true);
+  expect(results[5].artifact.name).toBe('inline-report.txt');
+  expect(results[5].artifact.bytes).toBe(12);
+  expect(results[5].data.requestedName).toBe('inline-report.txt');
+  const notes = await page.evaluate(async () => {
+    const active = await chrome.runtime.sendMessage({ action: 'GET_ACTIVE_TAB' });
+    const runId = 'notes-' + Date.now();
+    const call = (args: any) => chrome.runtime.sendMessage({ action: 'EXECUTE_DEVTOOLS_TOOL', payload: { toolName: 'notes', args, tabId: active.tab.id, sessionId: 'notes-e2e', runId } });
+    const created = await call({ action: 'write', title: 'Saved research', content: 'alpha', tags: ['e2e'] });
+    const id = created.result.data.id;
+    const appended = await call({ action: 'append', id, content: 'beta' });
+    const read = await call({ action: 'read', id });
+    const listed = await call({ action: 'list', text: 'beta' });
+    const removed = await call({ action: 'delete', id });
+    await chrome.runtime.sendMessage({ action: 'RELEASE_RUN', runId });
+    return { created: created.result, appended: appended.result, read: read.result, listed: listed.result, removed: removed.result };
+  });
+  expect(notes.created.ok).toBe(true);
+  expect(notes.appended.data.content).toBe('alpha\nbeta');
+  expect(notes.read.data.title).toBe('Saved research');
+  expect(notes.listed.data.items).toHaveLength(1);
+  expect(notes.removed.ok).toBe(true);
+});
+
+test('browser_tabs manages multiple tabs in parallel', async ({ extension: { page } }) => {
+  const result = await page.evaluate(async origin => {
+    const active = await chrome.runtime.sendMessage({ action: 'GET_ACTIVE_TAB' });
+    const tabId = active.tab.id;
+    const runId = 'tabs-' + Date.now();
+    const call = (toolName: string, args: any) => chrome.runtime.sendMessage({ action: 'EXECUTE_DEVTOOLS_TOOL', payload: { toolName, args, tabId, sessionId: 'tabs-test', runId } });
+    const created = await call('browser_tabs', { action: 'create', urls: [origin + '/one', origin + '/two', origin + '/three'] });
+    const tabIds = created.result.data.tabIds;
+    const waited = await call('browser_tabs', { action: 'wait', tabIds, timeoutMs: 5000 });
+    const navigated = await call('browser_tabs', { action: 'navigate', tabIds, urls: [origin + '/a', origin + '/b', origin + '/c'] });
+    const waitedAgain = await call('browser_tabs', { action: 'wait', tabIds, timeoutMs: 5000 });
+    const closed = await call('browser_tabs', { action: 'close', tabIds });
+    await chrome.runtime.sendMessage({ action: 'RELEASE_RUN', runId });
+    return { created: created.result, waited: waited.result, navigated: navigated.result, waitedAgain: waitedAgain.result, closed: closed.result };
+  }, origin);
+  expect(result.created.ok).toBe(true);
+  expect(result.created.data.total).toBe(3);
+  expect(result.created.data.tabIds).toHaveLength(3);
+  expect(result.waited.data.tabIds).toHaveLength(3);
+  expect(result.navigated.data.tabIds).toHaveLength(3);
+  expect(result.waitedAgain.data.tabIds).toHaveLength(3);
+  expect(result.closed.data.closedTabIds).toHaveLength(3);
 });
 
 test('multiple subagents run in parallel while the main agent keeps working', async ({ extension: { context, page } }) => {
