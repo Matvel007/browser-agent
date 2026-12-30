@@ -40,13 +40,16 @@ const test = base.extend<{ extension: { context: BrowserContext; page: Page; fix
 function stream(events: any[]) { return events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n'; }
 
 test('settings and model picker close after selection; no overflow at narrow widths', async ({ extension: { context, page } }) => {
-  await context.route('https://routerai.ru/api/v1/models', route => route.fulfill({ json: { data: [{ id: 'model-a' }, { id: 'model-b' }] } }));
+  await context.route('https://routerai.ru/api/v1/models', route => route.fulfill({ json: { data: [{ id: 'model-a', context_length: 64000 }, { id: 'model-b', context_length: 200000 }] } }));
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Выбрать модель' }).click();
   await dialog.getByRole('option', { name: 'model-b', exact: true }).click();
   await expect(dialog.getByRole('listbox')).toHaveCount(0);
   await expect(dialog.getByRole('textbox', { name: 'ID модели', exact: true })).toHaveValue('model-b');
+  await dialog.getByRole('button', { name: 'Контекст и история', exact: true }).click();
+  await expect(dialog.getByRole('spinbutton', { name: /Окно контекста модели/ })).toHaveValue('200000');
+  await dialog.getByRole('button', { name: 'Модели', exact: true }).click();
   for (const width of [320, 360, 390, 480]) {
     await page.setViewportSize({ width, height: 740 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -91,6 +94,110 @@ test('reasoning effort can be changed with the /reasoning command', async ({ ext
   await expect(page.getByRole('menu', { name: 'Уровень рассуждения' })).toHaveCount(0);
 });
 
+test('subagent is visible, expandable, remains after failure and can be resumed by the AI', async ({ extension: { context, page } }) => {
+  let mainStep = 0, subagentStep = 0;
+  let releaseResume!: () => void, resumeStarted!: () => void;
+  const resumeGate = new Promise<void>(resolve => { releaseResume = resolve; });
+  const resumeStartedPromise = new Promise<void>(resolve => { resumeStarted = resolve; });
+  await context.route('https://routerai.ru/api/v1/chat/completions', async route => {
+    const body = route.request().postDataJSON();
+    const messages: any[] = body.messages || [];
+    const isSubagent = messages.some((message: any) => message.role === 'user' && typeof message.content === 'string'
+      && (message.content.includes('Собери факты') || message.content.startsWith('Продолжи выполнение задачи')));
+    if (isSubagent) {
+      subagentStep++;
+      if (subagentStep === 1) { await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Temporary failure' } }) }); return; }
+      resumeStarted(); await resumeGate;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Факты собраны: 42.' }, finish_reason: 'stop' }] }]) });
+      return;
+    }
+    mainStep++;
+    if (mainStep === 1) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'spawn1', function: { name: 'spawn_subagent', arguments: JSON.stringify({ name: 'Исследователь', task: 'Собери факты' }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (mainStep === 2) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'wait1', function: { name: 'wait_subagent', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (mainStep === 3) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'list1', function: { name: 'list_subagents', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (mainStep === 4) {
+      const lastTool = JSON.parse([...messages].reverse().find((message: any) => message.role === 'tool').content);
+      const subagentId = lastTool.data.subagents[0].subagentId;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'resume1', function: { name: 'resume_subagent', arguments: JSON.stringify({ subagentId }) } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Готово: субагент вернул 42.' }, finish_reason: 'stop' }] }]) });
+    }
+  });
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  await input.fill('Запусти субагента'); await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await resumeStartedPromise;
+  await expect(page.locator('.message-list')).toContainText('Готово: субагент вернул 42.');
+  await expect(page.locator('.message-list .subagent-message')).toHaveCount(1);
+  await expect(page.locator('.message-list .subagent-message')).toContainText('Исследователь');
+  await expect(page.locator('.message-list .subagent-message')).toContainText('Субагент');
+  await expect(page.locator('.message-list .subagent-message .subagent-status')).toContainText('выполняется');
+  await page.getByRole('button', { name: 'Открыть субагента: Исследователь' }).click();
+  await expect(page.locator('.subagent-view-bar')).toContainText('Исследователь');
+  await expect(page.locator('.message-list')).toContainText('Temporary failure');
+  await expect(page.locator('.message-list')).toContainText('Собери факты');
+  await page.getByRole('button', { name: 'Выйти из субагента' }).first().click();
+  await expect(page.locator('.subagent-view-bar')).toHaveCount(0);
+  releaseResume();
+  await expect(page.locator('.message-list .subagent-message .subagent-status')).toContainText('готово');
+  await page.getByRole('button', { name: 'Открыть субагента: Исследователь' }).click();
+  await expect(page.locator('.subagent-view-bar')).toContainText('готово');
+  await expect(page.locator('.message-list')).toContainText('Факты собраны: 42.');
+  await page.locator('.subagent-view-footer').getByRole('button', { name: 'Выйти из субагента' }).click();
+  await expect(page.locator('.subagent-view-bar')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Сообщение', exact: true })).toBeVisible();
+});
+
+test('multiple subagents run in parallel while the main agent keeps working', async ({ extension: { context, page } }) => {
+  let mainStep = 0;
+  let releaseA!: () => void, releaseB!: () => void, startedA!: () => void, startedB!: () => void;
+  const gateA = new Promise<void>(resolve => { releaseA = resolve; });
+  const gateB = new Promise<void>(resolve => { releaseB = resolve; });
+  const startedAP = new Promise<void>(resolve => { startedA = resolve; });
+  const startedBP = new Promise<void>(resolve => { startedB = resolve; });
+  await context.route('https://routerai.ru/api/v1/chat/completions', async route => {
+    const body = route.request().postDataJSON();
+    const messages: any[] = body.messages || [];
+    const prompt = [...messages].reverse().find((message: any) => message.role === 'user')?.content;
+    if (prompt === 'Задача A') {
+      startedA(); await gateA;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Результат A' }, finish_reason: 'stop' }] }]) });
+      return;
+    }
+    if (prompt === 'Задача B') {
+      startedB(); await gateB;
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Результат B' }, finish_reason: 'stop' }] }]) });
+      return;
+    }
+    mainStep++;
+    if (mainStep === 1) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [
+        { index: 0, id: 'spawnA', function: { name: 'spawn_subagent', arguments: JSON.stringify({ name: 'Агент A', task: 'Задача A' }) } },
+        { index: 1, id: 'spawnB', function: { name: 'spawn_subagent', arguments: JSON.stringify({ name: 'Агент B', task: 'Задача B' }) } },
+      ] }, finish_reason: 'tool_calls' }] }]) });
+    } else if (mainStep === 2) {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'waitAll', function: { name: 'wait_subagent', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }]) });
+    } else {
+      await route.fulfill({ contentType: 'text/event-stream', body: stream([{ choices: [{ delta: { content: 'Оба субагента завершены.' }, finish_reason: 'stop' }] }]) });
+    }
+  });
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  await input.fill('Запусти двух субагентов'); await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await Promise.all([startedAP, startedBP]);
+  await expect(page.locator('.message-list .subagent-message')).toHaveCount(2);
+  await expect(page.locator('.message-list .subagent-message .subagent-status')).toHaveText(['выполняется', 'выполняется']);
+  releaseA();
+  await expect.poll(() => page.locator('.message-list .subagent-message .subagent-status').first().textContent()).toContain('готово');
+  await expect(page.locator('.message-list .subagent-message .subagent-status').last()).toContainText('выполняется');
+  await expect(page.locator('.message-list')).not.toContainText('Оба субагента завершены.');
+  releaseB();
+  await expect(page.locator('.message-list')).toContainText('Оба субагента завершены.');
+  await expect(page.locator('.message-list .subagent-message .subagent-status')).toHaveText(['готово', 'готово']);
+  await expect(page.getByRole('button', { name: 'Отправить', exact: true })).toBeVisible();
+});
+
 test('chat tools finish with text; compression and reload retain the transcript', async ({ extension: { context, page } }) => {
   let responseIndex = 0;
   const requests: any[] = [];
@@ -98,7 +205,7 @@ test('chat tools finish with text; compression and reload retain the transcript'
     const body = route.request().postDataJSON(); requests.push(body);
     let events: any[];
     if (!body.tools) events = [{ choices: [{ delta: { content: 'Сводка: пользователь проверяет каталог; заголовок Test catalog.' }, finish_reason: 'stop' }] }];
-    else if (responseIndex++ === 0) events = [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call1', function: { name: 'devtools_get_page_summary', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }];
+    else if (responseIndex++ === 0) events = [{ choices: [{ delta: { content: 'Сначала проверю страницу.', tool_calls: [{ index: 0, id: 'call1', function: { name: 'devtools_get_page_summary', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }];
     else if (responseIndex === 2) events = [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call2', function: { name: 'devtools_inspect_dom', arguments: '{"selector":"#action"}' } }] }, finish_reason: 'tool_calls' }] }];
     else events = [{ choices: [{ delta: { content: 'Проверил каталог. Заголовок: Test catalog.' }, finish_reason: 'stop' }] }];
     await route.fulfill({ contentType: 'text/event-stream', body: stream(events) });
@@ -106,13 +213,23 @@ test('chat tools finish with text; compression and reload retain the transcript'
   const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
   await input.fill('Проверь страницу'); await page.getByRole('button', { name: 'Отправить', exact: true }).click();
   await expect(page.locator('.message-list')).toContainText('Проверил каталог.');
+  await expect(page.locator('.message-list')).toContainText('Сначала проверю страницу.');
+  await expect(page.locator('.action-summary[open]')).toHaveCount(0);
   expect(requests[1].messages.some((m: any) => m.role === 'tool')).toBe(true);
   await expect(page.locator('.message.assistant')).toHaveCount(1);
   await expect(page.locator('.message.assistant .usage')).toHaveCount(1);
-  await expect(page.locator('.action-summary > summary')).toContainText('Свод действий · 2');
-  await page.locator('.action-summary > summary').click();
+  await expect(page.locator('.action-summary')).toHaveCount(2);
+  await expect(page.locator('.action-summary > summary').first()).toContainText('Свод действий · 1');
+  await expect(page.locator('.action-summary > summary').last()).toContainText('1/1 выполнено');
+  const sequence = await page.locator('.message.assistant').evaluate(element => Array.from(element.children)
+    .map(child => child.classList.contains('prose-agent') ? 'text' : child.classList.contains('action-summary') ? 'actions' : '')
+    .filter(Boolean));
+  expect(sequence).toEqual(['text', 'actions', 'actions', 'text']);
   await expect(page.locator('.tool-card')).toHaveCount(2);
-  await page.locator('.action-summary > summary').click();
+  await page.locator('.action-summary > summary').first().click();
+  await expect(page.locator('.action-summary').first().locator('.tool-card')).toBeVisible();
+  await page.locator('.action-summary > summary').last().click();
+  await expect(page.locator('.action-summary').last().locator('.tool-card')).toBeVisible();
   await page.getByRole('button', { name: 'Контекст модели', exact: true }).click();
   await expect(page.locator('.context-popover')).toContainText('2 сообщений в истории');
   await page.getByRole('button', { name: 'Контекст модели', exact: true }).press('Escape');

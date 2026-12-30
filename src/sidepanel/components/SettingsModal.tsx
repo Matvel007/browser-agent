@@ -21,11 +21,12 @@ const Toggle: React.FC<{ label: string; checked: boolean; onChange: (value: bool
 export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 'models', onClose, onSave }) => {
   const [form, setForm] = useState(settings), [active, setActive] = useState<SettingsTab>(initialTab), [error, setError] = useState(''), [saving, setSaving] = useState(false);
   const [query, setQuery] = useState(''), [expanded, setExpanded] = useState(''), [testing, setTesting] = useState(false), [diagnostic, setDiagnostic] = useState('');
+  const [detecting, setDetecting] = useState(false), [contextInfo, setContextInfo] = useState('');
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose); closeRef.current = onClose;
   const testAbort = useRef<AbortController>();
   useEffect(() => {
-    if (isOpen) { setForm(settings); setActive(initialTab === 'general' || initialTab === 'hotkey' ? 'interface' : initialTab); setError(''); setDiagnostic(''); }
+    if (isOpen) { setForm(settings); setActive(initialTab === 'general' || initialTab === 'hotkey' ? 'interface' : initialTab); setError(''); setDiagnostic(''); setContextInfo(''); setDetecting(false); }
     else testAbort.current?.abort();
   }, [isOpen, initialTab]);
   useEffect(() => {
@@ -48,6 +49,17 @@ export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 
   if (!isOpen) return null;
   const numeric = (key: keyof AppSettings, min: number, max: number, step = 1) => <input type="number" min={min} max={max} step={step} value={Number(form[key])}
     onChange={e => patch({ [key]: e.target.value === '' ? 0 : Number(e.target.value) })} />;
+  const detectContext = async () => {
+    setDetecting(true); setContextInfo('');
+    try {
+      const info = await LLMClient.detectModelInfo(migrateSettings(form));
+      if (info?.contextLength) {
+        patch({ maxContextTokens: info.contextLength });
+        setContextInfo(tr(`Контекст модели: ${info.contextLength.toLocaleString()} токенов.`, `Model context: ${info.contextLength.toLocaleString()} tokens.`));
+      } else setContextInfo(tr('API не вернул размер контекста для этой модели. Укажите значение вручную.', 'The API did not return a context size for this model. Enter it manually.'));
+    } catch (err: any) { setContextInfo(err.message); }
+    finally { setDetecting(false); }
+  };
   const testConnection = async () => {
     testAbort.current?.abort(); const controller = new AbortController(); testAbort.current = controller;
     setTesting(true); setDiagnostic('');
@@ -64,13 +76,15 @@ export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 
       <nav className="settings-tabs" aria-label={tr('Разделы настроек', 'Settings sections')}>{tabs.map(tab => <button key={tab.id} type="button" aria-current={active === tab.id ? 'page' : undefined} onClick={() => setActive(tab.id)}>{tr(tab.ru, tab.en)}</button>)}</nav>
       <div className="settings-content">
         {active === 'models' && <>
-          <Row label={tr('Провайдер', 'Provider')}><select value={form.provider} onChange={e => { setForm(selectProvider(form, e.target.value as ProviderType)); setDiagnostic(''); }}>
+          <Row label={tr('Провайдер', 'Provider')}><select value={form.provider} onChange={e => { setForm(selectProvider(form, e.target.value as ProviderType)); setDiagnostic(''); setContextInfo(''); }}>
             {(['routerai', 'aitunnel', 'plusvibe', 'openai', 'deepseek', 'gemini', 'anthropic', 'custom'] as const).map(p => <option key={p} value={p}>{({ routerai: 'RouterAI', aitunnel: 'AItunnel', plusvibe: 'PlusVibe', openai: 'OpenAI', deepseek: 'DeepSeek', gemini: 'Google Gemini', anthropic: 'Anthropic', custom: 'Custom / OpenAI compatible' })[p]}</option>)}
           </select></Row>
           <Row label="API key" hint={tr('Ключ хранится локально и не передаётся в историю чата.', 'Stored locally; never included in chat history.')}><input type="password" autoComplete="off" value={form.apiKey} onChange={e => patch({ apiKey: e.target.value })} /></Row>
           {form.provider === 'custom' && <Row label="Base URL"><input type="url" placeholder="http://localhost:11434/v1" value={form.customBaseUrl || ''} onChange={e => patch({ customBaseUrl: e.target.value })} /></Row>}
           <Row label={tr('ID модели', 'Model ID')}><input value={form.model} placeholder="provider/model" onChange={e => patch({ model: e.target.value })} /></Row>
-          <div className="field"><span>{tr('Список моделей', 'Model list')}</span><ModelPicker settings={form} onSelect={model => patch({ model })} /></div>
+          <div className="field"><span>{tr('Список моделей', 'Model list')}</span><ModelPicker settings={form}
+            onSelect={(model, info) => { patch(info?.contextLength ? { model, maxContextTokens: info.contextLength } : { model }); if (info?.contextLength) setContextInfo(tr(`Контекст модели: ${info.contextLength.toLocaleString()} токенов.`, `Model context: ${info.contextLength.toLocaleString()} tokens.`)); }}
+            onModelInfo={info => { if (info.contextLength && info.contextLength !== form.maxContextTokens) patch({ maxContextTokens: info.contextLength }); }} /></div>
           <Toggle label={tr('Модель поддерживает изображения (vision)', 'Model supports images (vision)')} checked={form.supportsVision} onChange={supportsVision => patch({ supportsVision })} />
           <button type="button" className="button" disabled={testing || !form.model} onClick={() => { void testConnection(); }}>{testing ? tr('Проверка…', 'Testing…') : tr('Проверить подключение · API-запрос', 'Test connection · API request')}</button>
           {diagnostic && <p className="notice" role="status">{diagnostic}</p>}
@@ -94,7 +108,9 @@ export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 
           })}
         </>}
         {active === 'context' && <>
-          <Row label={tr('Окно контекста модели, токены', 'Model context window, tokens')} hint={tr('Укажите реальный лимит выбранной модели. Включает инструкции, инструменты, изображения и резерв ответа.', 'Use the actual model limit. Includes instructions, tools, images and output reserve.')}>{numeric('maxContextTokens', 4096, 2000000, 1000)}</Row>
+          <Row label={tr('Окно контекста модели, токены', 'Model context window, tokens')} hint={tr('Подставляется из API при выборе модели; можно определить кнопкой ниже или указать вручную. Включает инструкции, инструменты, изображения и резерв ответа.', 'Filled from the API when a model is selected; detect it with the button below or set it manually. Includes instructions, tools, images and output reserve.')}>{numeric('maxContextTokens', 4096, 2000000, 1000)}</Row>
+          <button type="button" className="button" disabled={detecting || !form.model} onClick={() => { void detectContext(); }}>{detecting ? tr('Определение контекста…', 'Detecting context…') : tr('Определить контекст по API', 'Detect context via API')}</button>
+          {contextInfo && <p className="hint" role="status">{contextInfo}</p>}
           <Row label={tr('Резерв ответа, токены', 'Output reserve, tokens')}>{numeric('maxOutputTokens', 256, 32768, 256)}</Row>
           <Row label={tr('Автосжатие при заполнении, %', 'Auto-compact threshold, %')}>{numeric('compressionThreshold', 40, 90)}</Row>
           <Row label={tr('Порог числа сообщений для сжатия', 'Message count compaction threshold')}>{numeric('maxHistoryMessages', 4, 200)}</Row>
@@ -105,7 +121,7 @@ export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 
           {diagnostic && <p className="hint">{diagnostic}</p>}
         </>}
         {active === 'behavior' && <>
-          <Row label={tr('Дополнительные инструкции', 'Additional instructions')} hint={tr('Основной нейтральный промпт встроен. Каталог инструментов в этот текст добавлять не нужно.', 'Neutral core instructions are built in. Do not duplicate the tool catalog here.')}><textarea rows={7} value={form.systemPrompt || ''} onChange={e => patch({ systemPrompt: e.target.value })} /></Row>
+          <Row label={tr('Дополнительные инструкции', 'Additional instructions')} hint={tr('Основной нейтральный промпт встроен, включая правила работы с субагентами. Каталог инструментов в этот текст добавлять не нужно.', 'Neutral core instructions are built in, including subagent guidelines. Do not duplicate the tool catalog here.')}><textarea rows={7} value={form.systemPrompt || ''} onChange={e => patch({ systemPrompt: e.target.value })} /></Row>
           <Row label={tr('Температура', 'Temperature')}>{numeric('temperature', 0, 2, 0.1)}</Row>
           <Row label={tr('Уровень рассуждения', 'Reasoning effort')} hint={tr('Передаётся как reasoning_effort OpenAI-совместимым провайдерам. «Авто» оставляет значение провайдера по умолчанию. В чате можно менять кнопкой мозга или командой /reasoning.', 'Sent as reasoning_effort to OpenAI-compatible providers. Auto leaves the provider default. Change it with the brain button in the chat bar or /reasoning.')}>
             <select value={form.reasoningEffort} onChange={e => patch({ reasoningEffort: e.target.value as AppSettings['reasoningEffort'] })}>

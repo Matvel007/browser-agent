@@ -1,4 +1,4 @@
-import { AppSettings, ChatMessage, ToolCallRecord, TokenUsage } from '../types';
+import { AppSettings, ChatMessage, ModelInfo, ToolCallRecord, TokenUsage } from '../types';
 import { attachmentDataUrl, messageText } from './attachments';
 import { envelope, estimateTokens, redactText } from './budget';
 import { availableTools, toolCatalog, TOOLS } from './tools';
@@ -207,8 +207,27 @@ async function checkResponse(response: Response) {
   if (!response.body) throw new Error('API returned an empty response');
 }
 
+const CONTEXT_LIMIT_KEYS = ['context_length', 'context_window', 'max_context_length', 'max_context_tokens', 'max_input_tokens', 'inputTokenLimit', 'input_token_limit', 'max_model_len', 'contextLimit', 'context_limit', 'max_context'];
+const OUTPUT_LIMIT_KEYS = ['max_output_tokens', 'max_completion_tokens', 'max_output_length', 'outputTokenLimit', 'output_token_limit', 'max_output'];
+
+function modelLimit(row: any, keys: string[]): number | undefined {
+  const sources = [row, row?.top_provider, row?.topProvider, row?.limits, row?.limit, row?.meta, row?.metadata, row?.model_info, row?.info].filter(Boolean);
+  for (const source of sources) for (const key of keys) {
+    const value = Number(source[key]);
+    if (Number.isFinite(value) && value > 0) return Math.floor(value);
+  }
+  return undefined;
+}
+
+export function parseModelInfo(raw: any): ModelInfo | null {
+  const row = typeof raw === 'string' ? { id: raw } : raw;
+  const id = String(row?.id || row?.name || '').replace(/^models\//, '');
+  if (!id || /embedding|whisper|dall-e|tts-|moderation|image-generation|rerank/i.test(id)) return null;
+  return { id, contextLength: modelLimit(row, CONTEXT_LIMIT_KEYS), maxOutputTokens: modelLimit(row, OUTPUT_LIMIT_KEYS) };
+}
+
 export class LLMClient {
-  static async fetchAvailableModels(settings: AppSettings): Promise<string[]> {
+  static async fetchModelCatalog(settings: AppSettings): Promise<ModelInfo[]> {
     const timeout = AbortSignal.timeout(20000);
     let response: Response;
     if (settings.provider === 'gemini') response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': settings.apiKey }, signal: timeout });
@@ -217,9 +236,27 @@ export class LLMClient {
     await checkResponse(response);
     const json = await response.json();
     const rows = json.data || json.models || (Array.isArray(json) ? json : []);
-    return [...new Set<string>(rows.filter((r: any) => !r.supportedGenerationMethods || r.supportedGenerationMethods.includes('generateContent'))
-      .map((r: any) => String(typeof r === 'string' ? r : r.id || r.name || '').replace(/^models\//, ''))
-      .filter((id: string) => id && !/embedding|whisper|dall-e|tts-|moderation|image-generation|rerank/i.test(id)))].sort();
+    const models = new Map<string, ModelInfo>();
+    for (const raw of rows) {
+      if (raw && typeof raw === 'object' && raw.supportedGenerationMethods && !raw.supportedGenerationMethods.includes('generateContent')) continue;
+      const info = parseModelInfo(raw);
+      if (info && !models.has(info.id)) models.set(info.id, info);
+    }
+    return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  static async fetchAvailableModels(settings: AppSettings): Promise<string[]> {
+    return (await this.fetchModelCatalog(settings)).map(model => model.id);
+  }
+
+  static async detectModelInfo(settings: AppSettings): Promise<ModelInfo | undefined> {
+    const wanted = settings.model.trim();
+    if (!wanted) return undefined;
+    const models = await this.fetchModelCatalog(settings);
+    const lower = wanted.toLowerCase();
+    return models.find(model => model.id === wanted)
+      || models.find(model => model.id.toLowerCase() === lower)
+      || models.find(model => model.id.toLowerCase().endsWith(`/${lower}`));
   }
 
   static async chat(settings: AppSettings, messages: ChatMessage[], callbacks: StreamCallbacks = {}, abortSignal?: AbortSignal, options: ChatOptions = {}): Promise<ChatResult> {

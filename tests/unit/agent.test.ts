@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, migrateSettings, selectProvider } from '../../src/services/storage';
+import { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT, migrateSettings, selectProvider } from '../../src/services/storage';
 import { buildContext, summaryForRollback } from '../../src/services/context';
 import { compactSession, runAgent } from '../../src/services/agent';
 import { LLMClient } from '../../src/services/llm';
@@ -43,6 +43,13 @@ describe('history and agent lifecycle', () => {
     expect(chat.mock.calls[1][4]).toMatchObject({ tools: false, finalize: true });
     expect(session.messages.at(-1)?.content).toBe('Checked the page.');
   });
+  it('blocks subagent management tools inside subagent runs', async () => {
+    const chat = vi.spyOn(LLMClient, 'chat').mockResolvedValue(result('Done'));
+    const subSettings = { ...settings, maxSteps: 5 };
+    const blocked = ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent'];
+    await runAgent(subSettings, initial(), new AbortController().signal, { update() {}, chunk() {}, execute: vi.fn(), settings: async () => ({ ...subSettings, disabledTools: [] }) }, false, blocked);
+    expect(chat.mock.calls[0][0].disabledTools).toEqual(expect.arrayContaining(blocked));
+  });
   it('does not finish silently on an empty response', async () => {
     vi.spyOn(LLMClient, 'chat').mockResolvedValueOnce(result('')).mockResolvedValueOnce(result('Finished without additional actions.'));
     const session = await runAgent(settings, initial(), new AbortController().signal, { update() {}, chunk() {}, execute: vi.fn(), settings: async () => settings }, false);
@@ -63,6 +70,11 @@ describe('history and agent lifecycle', () => {
     const session = await runAgent(settings, initial(), new AbortController().signal, { update() {}, chunk() {}, execute: vi.fn(), settings: async () => settings }, false);
     expect(session.messages.at(-1)?.status).toBe('error');
     expect(session.messages.at(-1)?.content).toContain('429');
+  });
+  it('includes subagent guidance in the built-in system prompt', () => {
+    for (const tool of ['spawn_subagent', 'resume_subagent', 'list_subagents', 'wait_subagent']) expect(DEFAULT_SYSTEM_PROMPT).toContain(tool);
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('parallel');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('Only the main agent');
   });
   it('migrates settings and keeps provider credentials separate', () => {
     const migrated = migrateSettings({ maxContextTokens: 252000, provider: 'routerai', apiKey: 'router-key', model: 'old' });

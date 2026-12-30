@@ -20,6 +20,18 @@ describe('artifacts and execution boundary', () => {
     expect(rows[0].messages).toHaveLength(0); expect(rows[0].messageCount).toBe(2);
     expect((await getChatSession('saved')).messages).toEqual(messages.map(message => ({ ...message, isStreaming: false, toolCalls: undefined })));
   });
+  it('keeps interrupted subagents in saved sessions and marks them stopped', async () => {
+    await saveSingleSession({ id: 'with-subagent', title: 'Subagent chat', createdAt: 1, updatedAt: 3, messages: [{ id: 'u', role: 'user', content: 'Run helper', timestamp: 1 }],
+      subagents: [{ id: 'sub1', name: 'Helper', task: 'Work', status: 'running', createdAt: 1, updatedAt: 2, messages: [
+        { id: 'su', role: 'user', content: 'Work', timestamp: 1 },
+        { id: 'sa', role: 'assistant', content: '', timestamp: 2, isStreaming: true, toolCalls: [{ id: 'c1', name: 'web_search', args: { query: 'x' }, status: 'running', timestamp: 2 }] },
+      ] }] });
+    const loaded = await getChatSession('with-subagent');
+    expect(loaded.subagents).toHaveLength(1);
+    expect(loaded.subagents![0].status).toBe('stopped');
+    expect(loaded.subagents![0].messages[1].toolCalls?.[0].status).toBe('cancelled');
+    expect(loaded.subagents![0].messages.at(-1)?.status).toBe('stopped');
+  });
   it('rebuilds session metadata for transcripts saved before the metadata store existed', async () => {
     await dbRequest('sessions', 'readwrite', store => store.put({ id: 'legacy', title: 'Legacy', createdAt: 1, updatedAt: 2, messages: [{ id: 'u', role: 'user', content: 'Hi', timestamp: 1 }] }));
     const rows = await getChatSessions();
@@ -48,6 +60,10 @@ describe('artifacts and execution boundary', () => {
     expect(() => validateArguments('devtools_get_page_summary', args)).not.toThrow();
     expect(args).toEqual({});
     expect(() => validateArguments('devtools_click_element', { selector: null })).toThrow('selector');
+    expect(() => validateArguments('spawn_subagent', { task: 'Investigate' })).not.toThrow();
+    expect(() => validateArguments('resume_subagent', {})).toThrow('subagentId');
+    expect(() => validateArguments('list_subagents', {})).not.toThrow();
+    expect(() => validateArguments('wait_subagent', { timeoutMs: 1000 })).not.toThrow();
     expect(() => validateArguments('devtools_evaluate_js', { code: '1', projection: [123] })).toThrow('array item');
   });
   it('blocks private and loopback hosts for public fetches but keeps local tabs usable', () => {

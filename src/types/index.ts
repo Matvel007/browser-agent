@@ -133,6 +133,7 @@ export interface ChatSession {
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
+  subagents?: SubagentRecord[];
   summary?: ContextSummary;
   version?: number;
   messageCount?: number;
@@ -185,4 +186,23 @@ export interface AgentActionTool {
     properties: Record<string, any>;
     required?: string[];
   };
+}
+
+export interface ModelInfo {
+  id: string;
+  contextLength?: number;
+  maxOutputTokens?: number;
+}
+
+export type SubagentStatus = 'running' | 'completed' | 'error' | 'stopped' | 'limit';
+
+export interface SubagentRecord {
+  id: string;
+  name: string;
+  task: string;
+  status: SubagentStatus;
+  createdAt: number;
+  updatedAt: number;
+  toolCallId?: string;
+  messages: ChatMessage[];
 }

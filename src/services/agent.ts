@@ -25,7 +25,7 @@ export async function compactSession(settings: AppSettings, session: ChatSession
   return { ...session, messages: [...session.messages, card], summary: { text, throughId: boundary.throughId, createdAt: Date.now() }, updatedAt: Date.now() };
 }
 
-export async function runAgent(settings: AppSettings, initial: ChatSession, signal: AbortSignal, hooks: AgentHooks, hasBrowser: boolean): Promise<ChatSession> {
+export async function runAgent(settings: AppSettings, initial: ChatSession, signal: AbortSignal, hooks: AgentHooks, hasBrowser: boolean, blockedTools: string[] = []): Promise<ChatSession> {
   let session = initial, finalStatus: ChatMessage['status'] = 'completed', terminal = false;
   const runId = crypto.randomUUID();
   let currentMessage: ChatMessage | undefined;
@@ -42,7 +42,7 @@ export async function runAgent(settings: AppSettings, initial: ChatSession, sign
       signal.throwIfAborted();
       const live = await (hooks.settings || getSettings)();
       // Provider and model are fixed for this run; tool toggles and output budget are refreshed each step.
-      settings = { ...settings, disabledTools: live.disabledTools, searchEnabled: live.searchEnabled, toolProfile: live.toolProfile, maxSteps: live.maxSteps, maxStepsEnabled: live.maxStepsEnabled };
+      settings = { ...settings, disabledTools: [...new Set([...live.disabledTools, ...blockedTools])], searchEnabled: live.searchEnabled, toolProfile: live.toolProfile, maxSteps: live.maxSteps, maxStepsEnabled: live.maxStepsEnabled };
       const browserState = hooks.browserState?.();
       let costs = contextCosts(settings, session, { hasBrowser, images, browserState });
       if (costs.total >= settings.maxContextTokens * ((settings.compressionThreshold || 75) / 100)

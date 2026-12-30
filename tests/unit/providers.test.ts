@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatMessage } from '../../src/types';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
-import { estimateHistoryTokens, formatAnthropic, formatGemini, formatOpenAI, geminiParameters, LLMClient, providerEndpoint, sseData } from '../../src/services/llm';
+import { estimateHistoryTokens, formatAnthropic, formatGemini, formatOpenAI, geminiParameters, LLMClient, parseModelInfo, providerEndpoint, sseData } from '../../src/services/llm';
 import { envelope } from '../../src/services/budget';
 
 const messages: ChatMessage[] = [
@@ -68,6 +68,19 @@ describe('provider protocol', () => {
     expect(await LLMClient.fetchAvailableModels(chatSettings)).toEqual(['model-a', 'model-b']);
     expect(modelsMock.mock.calls[0][0]).toBe('https://plusvibeapi.ru/v1/models');
     expect(modelsMock.mock.calls[0][1].headers.Authorization).toBe('Bearer pv-key');
+  });
+  it('extracts context limits and detects model metadata from the API', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ data: [
+      { id: 'alpha', context_length: 128000, max_output_tokens: 8192 },
+      { id: 'vendor/beta', top_provider: { context_length: 200000 }, limits: { max_completion_tokens: 16000 } },
+    ] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const settings = { ...DEFAULT_SETTINGS, provider: 'plusvibe' as const, apiKey: 'k', model: 'beta' };
+    const catalog = await LLMClient.fetchModelCatalog(settings);
+    expect(catalog.find(model => model.id === 'alpha')).toMatchObject({ contextLength: 128000, maxOutputTokens: 8192 });
+    expect(catalog.find(model => model.id === 'vendor/beta')).toMatchObject({ contextLength: 200000, maxOutputTokens: 16000 });
+    expect((await LLMClient.detectModelInfo(settings))?.contextLength).toBe(200000);
+    expect(parseModelInfo({ name: 'models/gemini-2.5-pro', inputTokenLimit: 1048576, outputTokenLimit: 65536 })).toEqual({ id: 'gemini-2.5-pro', contextLength: 1048576, maxOutputTokens: 65536 });
   });
   it('sends reasoning_effort only for explicit OpenAI-compatible levels', async () => {
     for (const provider of ['routerai', 'aitunnel', 'plusvibe', 'openai', 'deepseek', 'custom'] as const) {

@@ -50,7 +50,9 @@
 ## Features
 
 - **Any provider** — RouterAI, AItunnel, PlusVibe, OpenAI, DeepSeek, Google Gemini, Anthropic, or any OpenAI-compatible endpoint (OpenRouter, Groq, Ollama).
-- **34 browser tools** — page reading, element actions, frames, tabs, JavaScript, console, network, DOM/CSS, screenshots, performance, debugger, raw CDP. Each tool can be turned off.
+- **38 tools** — 34 browser and DevTools tools, web search, artifacts, chat history, tool help and subagent tools. Each tool can be turned off.
+- **Subagents** — the AI can create multiple subagents in parallel with their own fresh context and keep working while they run (`wait_subagent` returns their results). They are shown as messages in the chat, can be expanded to inspect every step, and exited back to the main chat. Interrupted or failed subagents stay in the chat and history; the AI can list and resume them with their preserved transcript.
+- **Automatic context size** — the model context window is taken from the provider API when available (model list metadata, Gemini `inputTokenLimit`, OpenAI-compatible limits such as `context_length`); manual override and *Detect context via API* remain in settings.
 - **Complex pages** — open Shadow DOM, iframes, native `alert` / `confirm` / `prompt` dialogs, and element search by role, accessible name or visible text.
 - **Context menu actions** — explain or translate selected text, summarize a link or the current page. The panel opens automatically and the text or URL is inserted into the input.
 - **Safety controls** — passwords and payment fields are protected; optional confirmation before clicks, typing, navigation, JavaScript/CDP and storage changes; post-action verification and a repeated-action guard.
@@ -114,7 +116,7 @@ Open **Settings** in the panel:
 
 - **Models** — choose a provider, paste the API key, select a model. *Test connection* sends one small request.
 - **Tools** — enable or disable each tool, configure search.
-- **Context** — set your model's real context window, output reserve and compaction threshold.
+- **Context** — the model context window is detected from the model API when available, or set manually / with *Detect context via API*; also output reserve and compaction threshold.
 - **Behavior** — extra instructions, step limit, automatic CDP attachment, confirmation before dangerous actions.
 - **Interface** — theme, language, floating button, sound.
 - **Diagnostics** — capability checks, artifact storage, configuration export without keys.
