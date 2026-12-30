@@ -24,9 +24,7 @@ h4 { color:var(--agent-muted); font-size:11px; margin:8px 0; }
 pre { overflow:auto; max-width:100%; font:11px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; padding:10px; border:1px solid var(--agent-border); background:var(--agent-surface); white-space:pre-wrap; overflow-wrap:anywhere; }
 summary { cursor:pointer; padding:6px 0; }
 .app-shell { height:100%; height:100dvh; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
-.app-header { flex:none; display:flex; align-items:center; justify-content:space-between; gap:4px; padding:8px; border-bottom:1px solid var(--agent-border); background:var(--agent-card); }
-.brand { min-width:0; flex:1; display:flex; align-items:center; gap:8px; }
-.brand h1 { font-size:13px; font-weight:600; }
+.app-header { flex:none; display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:8px; border-bottom:1px solid var(--agent-border); background:var(--agent-card); }
 .agent-logo { display:block; width:28px; height:28px; flex:none; user-select:none; }
 .header-actions { display:flex; flex:none; }
 .header-actions button { width:30px; min-width:30px; }
@@ -149,11 +147,21 @@ summary { cursor:pointer; padding:6px 0; }
 .settings-tabs button { position:relative; min-height:36px; padding:9px 8px; font-size:11px; line-height:1.25; border:0; }
 .settings-tabs button[aria-current=page] { color:var(--agent-accent); }
 .settings-tabs button[aria-current=page]::after { content:''; position:absolute; left:8px; right:8px; bottom:0; height:2px; background:var(--agent-accent); }
-.settings-content { overflow:auto; min-height:0; flex:1; padding:16px; display:flex; flex-direction:column; gap:14px; }
-.field { display:flex; flex-direction:column; gap:5px; font-size:12px; }
+.settings-content { overflow:auto; min-height:0; flex:1; padding:12px; display:flex; flex-direction:column; gap:10px; }
+.settings-content h3 { margin-top:4px; }
+.field { display:flex; flex-direction:column; gap:4px; font-size:12px; }
 .field>span { font-weight:500; }
 .field textarea { resize:vertical; min-height:80px; }
-.field small { line-height:1.5; }
+.field small { line-height:1.4; }
+.settings-drawer { border:1px solid var(--agent-border); background:var(--agent-card); }
+.settings-drawer>summary { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; cursor:pointer; font-size:12px; font-weight:500; list-style:none; }
+.settings-drawer>summary::-webkit-details-marker { display:none; }
+.settings-drawer>summary::after { content:'▾'; color:var(--agent-muted); font-size:11px; transition:transform .15s; }
+.settings-drawer[open]>summary::after { transform:rotate(180deg); }
+.settings-drawer>summary small { margin-left:auto; color:var(--agent-muted); font-size:11px; font-weight:400; }
+.settings-drawer-body { display:grid; gap:6px; padding:0 10px 10px; }
+.settings-drawer-body textarea { width:100%; resize:vertical; min-height:90px; }
+.settings-drawer-body small { line-height:1.4; }
 .toggle-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:32px; font-size:12px; }
 .settings-footer { display:flex; justify-content:flex-end; gap:8px; padding:10px 12px; border-top:1px solid var(--agent-border); flex:none; }
 .button { border:1px solid var(--agent-border); padding:9px 12px; background:var(--agent-card); display:inline-flex; gap:6px; align-items:center; justify-content:center; min-height:36px; text-decoration:none; font-size:12px; line-height:1.25; }
@@ -213,5 +221,5 @@ summary { cursor:pointer; padding:6px 0; }
 .prose-agent td,.prose-agent th { border:1px solid var(--agent-border); padding:5px 8px; }
 ::-webkit-scrollbar { width:7px; height:7px; } ::-webkit-scrollbar-thumb { background:#8885; } ::-webkit-scrollbar-track { background:transparent; }
 @media(max-width:500px) { .modal-root { padding:0; } .settings-panel,.history-panel { width:100%; height:100%; height:100dvh; border:0; } .settings-content { padding:12px; } }
-@media(max-width:340px) { .brand h1 { font-size:12px; } .provider-label { display:none; } .app-header { padding:6px; } .message-list { padding-left:10px; padding-right:10px; } }
+@media(max-width:340px) { .provider-label { display:none; } .app-header { padding:6px; } .message-list { padding-left:10px; padding-right:10px; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }

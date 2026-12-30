@@ -47,16 +47,16 @@ test('settings and model picker close after selection; no overflow at narrow wid
   await dialog.getByRole('option', { name: 'model-b', exact: true }).click();
   await expect(dialog.getByRole('listbox')).toHaveCount(0);
   await expect(dialog.getByRole('textbox', { name: 'ID модели', exact: true })).toHaveValue('model-b');
-  await dialog.getByRole('button', { name: 'Контекст и история', exact: true }).click();
-  await expect(dialog.getByRole('spinbutton', { name: /Окно контекста модели/ })).toHaveValue('200000');
-  await dialog.getByRole('button', { name: 'Модели', exact: true }).click();
+  await expect(dialog.getByRole('spinbutton', { name: /Окно контекста/ })).toHaveValue('200000');
+  await expect(dialog.locator('.settings-drawer')).toHaveCount(1);
+  await expect(dialog.locator('.settings-drawer textarea')).toBeHidden();
   for (const width of [320, 360, 390, 480]) {
     await page.setViewportSize({ width, height: 740 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(dialog.getByRole('button', { name: 'Сохранить', exact: true })).toBeInViewport();
     await dialog.getByRole('button', { name: 'Инструменты', exact: true }).click();
     await expect(dialog.getByRole('heading', { name: /Каталог/ })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Модели', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Модель', exact: true }).click();
   }
   const centers = await dialog.locator('.settings-tabs button').evaluateAll(buttons => buttons.map(button => {
     const range = document.createRange(); range.selectNodeContents(button);

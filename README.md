@@ -115,11 +115,9 @@ Then open `chrome://extensions`, enable **Developer mode**, click **Load unpacke
 
 Open **Settings** in the panel:
 
-- **Models** — choose a provider, paste the API key, select a model. *Test connection* sends one small request.
+- **Model** — provider, API key, model, vision, connection test; reasoning effort, temperature and output reserve; context window (detected from the model API when available, or manual / *Detect via API*), compaction and message thresholds, output detail and history storage; a collapsible instructions drawer, step limit, automatic CDP attachment and confirmation before dangerous actions.
 - **Tools** — enable or disable each tool, configure search.
-- **Context** — the model context window is detected from the model API when available, or set manually / with *Detect context via API*; also output reserve and compaction threshold.
-- **Behavior** — extra instructions, step limit, automatic CDP attachment, confirmation before dangerous actions.
-- **Interface** — theme, language, floating button, sound.
+- **Interface** — theme, language, floating button, sound and shortcuts.
 - **Diagnostics** — capability checks, artifact storage, configuration export without keys.
 
 API keys stay in local extension storage and are never written to chat history or exports.

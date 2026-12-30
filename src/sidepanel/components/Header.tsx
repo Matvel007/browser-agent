@@ -2,11 +2,9 @@ import React from 'react';
 import { Settings, Trash2, Bug, Clock, Plus } from 'lucide-react';
 import { ActiveTabInfo } from '../../types';
 import { tr } from '../../services/i18n';
-import { AgentLogo } from './AgentLogo';
 
 interface Props { activeTab: ActiveTabInfo | null; onOpenSettings: () => void; onOpenHistory: () => void; onNewChat: () => void; onClearChat: () => void; onToggleAttachDebugger: () => void }
 export const Header: React.FC<Props> = ({ activeTab, onOpenSettings, onOpenHistory, onNewChat, onClearChat, onToggleAttachDebugger }) => <header className="app-header">
-  <div className="brand"><AgentLogo /><h1>Browser Agent</h1></div>
   <div className="header-actions">
     <button type="button" aria-label={tr('Новый чат', 'New chat')} title={tr('Новый чат', 'New chat')} onClick={onNewChat}><Plus size={17} /></button>
     <button type="button" aria-label={tr('История', 'History')} title={tr('История', 'History')} onClick={onOpenHistory}><Clock size={17} /></button>
