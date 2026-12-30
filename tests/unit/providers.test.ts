@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatMessage } from '../../src/types';
 import { DEFAULT_SETTINGS } from '../../src/services/storage';
-import { estimateHistoryTokens, formatAnthropic, formatGemini, formatOpenAI, geminiParameters, LLMClient, sseData } from '../../src/services/llm';
+import { estimateHistoryTokens, formatAnthropic, formatGemini, formatOpenAI, geminiParameters, LLMClient, providerEndpoint, sseData } from '../../src/services/llm';
 import { envelope } from '../../src/services/budget';
 
 const messages: ChatMessage[] = [
@@ -40,7 +40,7 @@ describe('provider protocol', () => {
     const events = []; for await (const event of sseData(stream)) events.push(event);
     expect(events).toEqual([{ text: 'Привет' }]);
   });
-  for (const provider of ['routerai', 'aitunnel', 'openai', 'deepseek', 'custom'] as const) {
+  for (const provider of ['routerai', 'aitunnel', 'plusvibe', 'openai', 'deepseek', 'custom'] as const) {
     it(`${provider}: streams text, multiple calls and usage`, async () => {
       const fetchMock = vi.fn().mockResolvedValue(response([
         { choices: [{ delta: { content: 'Работаю', tool_calls: [{ index: 0, id: 'c1', function: { name: 'web_search', arguments: '{"query":' } }, { index: 1, id: 'c2', function: { name: 'tools_describe', arguments: '{"name":"web_search"}' } }] } }] },
@@ -55,6 +55,32 @@ describe('provider protocol', () => {
       expect(body.messages.some((m: any) => m.tool_call_id === 'call1')).toBe(true);
     });
   }
+  it('PlusVibe uses its OpenAI-compatible endpoint for chat and model listing', async () => {
+    const chatSettings = { ...DEFAULT_SETTINGS, provider: 'plusvibe' as const, apiKey: 'pv-key', model: 'test' };
+    expect(providerEndpoint(chatSettings)).toBe('https://plusvibeapi.ru/v1');
+    const chatMock = vi.fn().mockResolvedValue(response([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]));
+    vi.stubGlobal('fetch', chatMock);
+    await LLMClient.chat(chatSettings, messages);
+    expect(chatMock.mock.calls[0][0]).toBe('https://plusvibeapi.ru/v1/chat/completions');
+    expect(chatMock.mock.calls[0][1].headers.Authorization).toBe('Bearer pv-key');
+    const modelsMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ id: 'model-b' }, { id: 'model-a' }] }), { status: 200 }));
+    vi.stubGlobal('fetch', modelsMock);
+    expect(await LLMClient.fetchAvailableModels(chatSettings)).toEqual(['model-a', 'model-b']);
+    expect(modelsMock.mock.calls[0][0]).toBe('https://plusvibeapi.ru/v1/models');
+    expect(modelsMock.mock.calls[0][1].headers.Authorization).toBe('Bearer pv-key');
+  });
+  it('sends reasoning_effort only for explicit OpenAI-compatible levels', async () => {
+    for (const provider of ['routerai', 'aitunnel', 'plusvibe', 'openai', 'deepseek', 'custom'] as const) {
+      const mock = vi.fn().mockResolvedValue(response([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]));
+      vi.stubGlobal('fetch', mock);
+      await LLMClient.chat({ ...DEFAULT_SETTINGS, provider, apiKey: 'key', model: 'test', customBaseUrl: 'http://localhost/v1', reasoningEffort: 'high' }, messages);
+      expect(JSON.parse(mock.mock.calls[0][1].body).reasoning_effort, provider).toBe('high');
+    }
+    const autoMock = vi.fn().mockResolvedValue(response([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]));
+    vi.stubGlobal('fetch', autoMock);
+    await LLMClient.chat({ ...DEFAULT_SETTINGS, provider: 'plusvibe', apiKey: 'key', model: 'test', reasoningEffort: 'auto' }, messages);
+    expect(JSON.parse(autoMock.mock.calls[0][1].body)).not.toHaveProperty('reasoning_effort');
+  });
   it('Gemini preserves signatures, results and API usage without a key in URL', async () => {
     const mock = vi.fn().mockResolvedValue(response([{ candidates: [{ content: { parts: [{ functionCall: { name: 'web_search', args: { query: 'test' } }, thoughtSignature: 'signature' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }]));
     vi.stubGlobal('fetch', mock);

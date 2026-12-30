@@ -65,7 +65,7 @@ export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 
       <div className="settings-content">
         {active === 'models' && <>
           <Row label={tr('Провайдер', 'Provider')}><select value={form.provider} onChange={e => { setForm(selectProvider(form, e.target.value as ProviderType)); setDiagnostic(''); }}>
-            {(['routerai', 'aitunnel', 'openai', 'deepseek', 'gemini', 'anthropic', 'custom'] as const).map(p => <option key={p} value={p}>{({ routerai: 'RouterAI', aitunnel: 'AItunnel', openai: 'OpenAI', deepseek: 'DeepSeek', gemini: 'Google Gemini', anthropic: 'Anthropic', custom: 'Custom / OpenAI compatible' })[p]}</option>)}
+            {(['routerai', 'aitunnel', 'plusvibe', 'openai', 'deepseek', 'gemini', 'anthropic', 'custom'] as const).map(p => <option key={p} value={p}>{({ routerai: 'RouterAI', aitunnel: 'AItunnel', plusvibe: 'PlusVibe', openai: 'OpenAI', deepseek: 'DeepSeek', gemini: 'Google Gemini', anthropic: 'Anthropic', custom: 'Custom / OpenAI compatible' })[p]}</option>)}
           </select></Row>
           <Row label="API key" hint={tr('Ключ хранится локально и не передаётся в историю чата.', 'Stored locally; never included in chat history.')}><input type="password" autoComplete="off" value={form.apiKey} onChange={e => patch({ apiKey: e.target.value })} /></Row>
           {form.provider === 'custom' && <Row label="Base URL"><input type="url" placeholder="http://localhost:11434/v1" value={form.customBaseUrl || ''} onChange={e => patch({ customBaseUrl: e.target.value })} /></Row>}
@@ -107,6 +107,14 @@ export const SettingsModal: React.FC<Props> = ({ settings, isOpen, initialTab = 
         {active === 'behavior' && <>
           <Row label={tr('Дополнительные инструкции', 'Additional instructions')} hint={tr('Основной нейтральный промпт встроен. Каталог инструментов в этот текст добавлять не нужно.', 'Neutral core instructions are built in. Do not duplicate the tool catalog here.')}><textarea rows={7} value={form.systemPrompt || ''} onChange={e => patch({ systemPrompt: e.target.value })} /></Row>
           <Row label={tr('Температура', 'Temperature')}>{numeric('temperature', 0, 2, 0.1)}</Row>
+          <Row label={tr('Уровень рассуждения', 'Reasoning effort')} hint={tr('Передаётся как reasoning_effort OpenAI-совместимым провайдерам. «Авто» оставляет значение провайдера по умолчанию. В чате можно менять кнопкой мозга или командой /reasoning.', 'Sent as reasoning_effort to OpenAI-compatible providers. Auto leaves the provider default. Change it with the brain button in the chat bar or /reasoning.')}>
+            <select value={form.reasoningEffort} onChange={e => patch({ reasoningEffort: e.target.value as AppSettings['reasoningEffort'] })}>
+              <option value="auto">{tr('Авто (по умолчанию)', 'Auto (default)')}</option>
+              <option value="low">{tr('Низкий · low', 'Low · low')}</option>
+              <option value="medium">{tr('Средний · medium', 'Medium · medium')}</option>
+              <option value="high">{tr('Высокий · high', 'High · high')}</option>
+            </select>
+          </Row>
           <Toggle label={tr('Ограничивать шаги задачи', 'Limit task steps')} checked={form.maxStepsEnabled} onChange={maxStepsEnabled => patch({ maxStepsEnabled })} />
           {form.maxStepsEnabled && <Row label={tr('Максимум шагов задачи', 'Maximum task steps')}>{numeric('maxSteps', 1, 200)}</Row>}
           <Toggle label={tr('Подключать CDP при обращении к инструменту', 'Connect CDP when a tool needs it')} checked={form.autoAttachDebugger} onChange={autoAttachDebugger => patch({ autoAttachDebugger })} />

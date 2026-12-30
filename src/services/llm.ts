@@ -73,7 +73,7 @@ export function promptEstimate(settings: AppSettings, messages: ChatMessage[], o
 }
 
 export function providerEndpoint(settings: AppSettings) {
-  const bases = { routerai: 'https://routerai.ru/api/v1', aitunnel: 'https://api.aitunnel.ru/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', custom: settings.customBaseUrl || '' };
+  const bases = { routerai: 'https://routerai.ru/api/v1', aitunnel: 'https://api.aitunnel.ru/v1', plusvibe: 'https://plusvibeapi.ru/v1', openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com', custom: settings.customBaseUrl || '' };
   const base = (bases[settings.provider as keyof typeof bases] || '').replace(/\/+$/, '');
   if (!base) throw new Error('API base URL is required');
   const url = new URL(base);
@@ -262,6 +262,7 @@ export class LLMClient {
         ...(settings.provider === 'openai' && /^(o[1-9]|gpt-5)/.test(settings.model) ? { max_completion_tokens: settings.maxOutputTokens } : { max_tokens: settings.maxOutputTokens, temperature: settings.temperature }),
         ...(tools.length ? { tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })), tool_choice: 'auto' } : {}) };
       if (settings.provider !== 'custom') body.stream_options = { include_usage: true };
+      if (settings.reasoningEffort && settings.reasoningEffort !== 'auto') body.reasoning_effort = settings.reasoningEffort;
       if (/(?:^|\/)(?:o[1-9]|gpt-5)/i.test(settings.model)) delete body.temperature;
     }
     const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });

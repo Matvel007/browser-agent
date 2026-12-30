@@ -1,6 +1,7 @@
 export type ProviderType =
   | 'routerai'
   | 'aitunnel'
+  | 'plusvibe'
   | 'openai'
   | 'deepseek'
   | 'gemini'
@@ -10,6 +11,8 @@ export type ProviderType =
 export type AppTheme = 'system' | 'dark' | 'light';
 export type AppLang = 'ru' | 'en' | 'auto';
 export type ToolProfile = 'lean' | 'balanced' | 'full';
+export const REASONING_EFFORTS = ['auto', 'low', 'medium', 'high'] as const;
+export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 export type SettingsTab = 'models' | 'tools' | 'context' | 'behavior' | 'interface' | 'diagnostics' | 'general' | 'hotkey';
 
 export interface ProviderConfig {
@@ -24,6 +27,7 @@ export interface AppSettings {
   model: string;
   customBaseUrl?: string;
   temperature: number;
+  reasoningEffort: ReasoningEffort;
   systemPrompt?: string;
   autoAttachDebugger: boolean;
   theme: AppTheme;

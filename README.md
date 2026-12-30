@@ -49,7 +49,7 @@
 
 ## Features
 
-- **Any provider** — RouterAI, AItunnel, OpenAI, DeepSeek, Google Gemini, Anthropic, or any OpenAI-compatible endpoint (OpenRouter, Groq, Ollama).
+- **Any provider** — RouterAI, AItunnel, PlusVibe, OpenAI, DeepSeek, Google Gemini, Anthropic, or any OpenAI-compatible endpoint (OpenRouter, Groq, Ollama).
 - **34 browser tools** — page reading, element actions, frames, tabs, JavaScript, console, network, DOM/CSS, screenshots, performance, debugger, raw CDP. Each tool can be turned off.
 - **Complex pages** — open Shadow DOM, iframes, native `alert` / `confirm` / `prompt` dialogs, and element search by role, accessible name or visible text.
 - **Context menu actions** — explain or translate selected text, summarize a link or the current page. The panel opens automatically and the text or URL is inserted into the input.
@@ -60,7 +60,8 @@
 - **Bounded output** — every tool result fits a lean / balanced / full profile. Large payloads go to IndexedDB artifacts and are referenced by ID.
 - **Context you control** — full transcript kept separately from what the model sees. `/compact` adds a summary card; visible messages stay.
 - **Chat attachments** — attach up to 8 images or text files with the paperclip; they are sent with the message and shown in history.
-- **Slash commands** — `/compact`, `/debug`, `/extract`, `/perf`, `/clear`, `/new`, `/model`, `/tools`, `/settings`, `/help`.
+- **Reasoning effort** — choose `auto`, `low`, `medium` or `high` with the brain button in the chat bar, in Behavior settings, or with `/reasoning <level>`; sent as `reasoning_effort` to OpenAI-compatible providers.
+- **Slash commands** — `/compact`, `/debug`, `/extract`, `/perf`, `/clear`, `/new`, `/model`, `/reasoning`, `/tools`, `/settings`, `/help`.
 - **Action summary** — all steps of one task collapse into a single expandable block inside the reply.
 - **Floating page button** — round chat button on pages. Drag it onto the close target to hide it on that tab.
 - **Adaptive UI** — works from 320 px wide panels up to desktop, light and dark themes, completion sound.

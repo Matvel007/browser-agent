@@ -69,6 +69,9 @@ describe('history and agent lifecycle', () => {
     expect(migrated.maxContextTokens).toBe(64000);
     const changed = selectProvider(migrated, 'anthropic'); expect(changed.apiKey).toBe('');
     expect(selectProvider(changed, 'routerai').apiKey).toBe('router-key');
+    expect(migrateSettings({ provider: 'plusvibe' }).provider).toBe('plusvibe');
+    expect(migrateSettings({ reasoningEffort: 'high' }).reasoningEffort).toBe('high');
+    expect(migrateSettings({ reasoningEffort: 'extreme' as any }).reasoningEffort).toBe('auto');
     const custom = 'You are Browser Agent, a neutral and precise AI browser assistant.\nMy custom instructions.';
     expect(migrateSettings({ systemPrompt: custom }).systemPrompt).toBe(custom);
   });

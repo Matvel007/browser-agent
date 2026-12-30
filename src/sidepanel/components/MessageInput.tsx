@@ -12,6 +12,7 @@ export const SLASH_COMMANDS = [
   { command: '/clear', ru: 'Очистить текущий чат', en: 'Clear this chat' },
   { command: '/new', ru: 'Новый диалог', en: 'New conversation' },
   { command: '/model', ru: 'Модели и подключение', en: 'Models & connection' },
+  { command: '/reasoning', ru: 'Уровень рассуждения: auto | low | medium | high', en: 'Reasoning effort: auto | low | medium | high' },
   { command: '/tools', ru: 'Настройки инструментов', en: 'Tool settings' },
   { command: '/settings', ru: 'Настройки интерфейса', en: 'Interface settings' },
   { command: '/help', ru: 'Список команд', en: 'Available commands' },

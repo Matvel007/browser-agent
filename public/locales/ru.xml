@@ -16,6 +16,7 @@
   <no_model_selected>Нет модели</no_model_selected>
   <provider_routerai>RouterAI (Россия)</provider_routerai>
   <provider_aitunnel>AItunnel (Россия)</provider_aitunnel>
+  <provider_plusvibe>PlusVibe (Россия)</provider_plusvibe>
   <provider_openai>OpenAI</provider_openai>
   <provider_deepseek>DeepSeek</provider_deepseek>
   <provider_gemini>Google Gemini</provider_gemini>

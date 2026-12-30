@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActiveTabInfo, AppSettings, Attachment, ChatSession, SettingsTab, ToolCallRecord } from '../types';
+import { ActiveTabInfo, AppSettings, Attachment, ChatSession, REASONING_EFFORTS, ReasoningEffort, SettingsTab, ToolCallRecord } from '../types';
 import { DEFAULT_SETTINGS, deleteChatSession, getChatSession, getChatSessions, getSettings, saveSettings, saveSingleSession } from '../services/storage';
 import { compactSession, runAgent } from '../services/agent';
 import { contextCosts, contextToolCosts, summaryForRollback } from '../services/context';
@@ -229,7 +229,9 @@ export const App: React.FC = () => {
 
   const runPrompt = (text: string) => { void send(text).catch(err => setNotice(err.message)); };
   const command = (value: string) => {
-    switch (value.trim().toLowerCase()) {
+    const [name = '', ...rest] = value.trim().split(/\s+/);
+    const arg = rest.join(' ').toLowerCase();
+    switch (name.toLowerCase()) {
       case '/compact': void compact(); break;
       case '/debug': runPrompt(tr('Собери отчёт об ошибках на текущей странице. Используй devtools_get_console_logs (level: "error") и devtools_get_network_requests (mode: "list"), затем проверь DOM вокруг проблемных элементов. Верни: 1) ошибки консоли, 2) упавшие запросы 4xx/5xx, 3) вероятную причину, 4) конкретные шаги исправления. Не меняй страницу.', 'Build a bug report for the current page. Use devtools_get_console_logs (level: "error") and devtools_get_network_requests (mode: "list"), then inspect the DOM around the failing elements. Return: 1) console errors, 2) failed 4xx/5xx requests, 3) likely cause, 4) concrete fix steps. Do not modify the page.')); break;
       case '/extract': runPrompt(tr('Извлеки структурированные данные с текущей страницы. Сначала определи повторяющиеся элементы (таблицы, карточки, списки), затем собери их в JSON-массив с понятными полями. Если данных много, сохрани полный JSON как артефакт и покажи краткое резюме и первые 5 записей. Не меняй страницу.', 'Extract structured data from the current page. First identify repeating elements (tables, cards, lists), then collect them into a JSON array with clear field names. If there is a lot of data, save the full JSON as an artifact and show a short summary plus the first 5 records. Do not modify the page.')); break;
@@ -238,6 +240,18 @@ export const App: React.FC = () => {
       case '/clear': cancel(true); update({ ...sessionRef.current, messages: [], summary: undefined, updatedAt: Date.now() }, true); break;
       case '/settings': openSettings('interface'); break;
       case '/model': openSettings('models'); break;
+      case '/reasoning': {
+        const levels = REASONING_EFFORTS.join(' | ');
+        if (!arg) {
+          setNotice(tr(`Текущий уровень рассуждения: ${settingsRef.current.reasoningEffort}. Доступно: ${levels}. Использование: /reasoning <уровень>`,
+            `Current reasoning effort: ${settingsRef.current.reasoningEffort}. Available: ${levels}. Usage: /reasoning <level>`));
+        } else if ((REASONING_EFFORTS as readonly string[]).includes(arg)) {
+          void save({ ...settingsRef.current, reasoningEffort: arg as ReasoningEffort })
+            .then(() => setNotice(tr(`Уровень рассуждения установлен: ${arg}`, `Reasoning effort set to: ${arg}`)))
+            .catch(err => setNotice(err.message));
+        } else setNotice(tr(`Неизвестный уровень рассуждения: ${arg}. Доступно: ${levels}.`, `Unknown reasoning effort: ${arg}. Available: ${levels}.`));
+        break;
+      }
       case '/tools': openSettings('tools'); break;
       case '/help': setNotice(SLASH_COMMANDS.map(c => `${c.command} — ${tr(c.ru, c.en)}`).join('\n')); break;
       default: setNotice(tr('Неизвестная команда. Введите /help.', 'Unknown command. Enter /help.'));
@@ -257,8 +271,9 @@ export const App: React.FC = () => {
     <MessageInput key={session.id} onSendMessage={(text, attachments) => { void send(text, attachments).catch(err => { setNotice(err.message); }); }} onStop={() => cancel()} isGenerating={isGenerating}
       disabled={!ready} supportsVision={settings.supportsVision} initialText={input} onTextConsumed={() => setInput('')} onExecuteCommand={command} />
     <ModelSelectorBar settings={settings} usedTokens={costs.total} messageCount={logicalMessageCount(session.messages)}
-      costs={costs} toolCosts={contextToolCosts(session)} busy={isGenerating} onTriggerCompact={() => { void compact(); }} onOpenModelSettings={() => openSettings('models')}
-      onSelectModel={model => { void save({ ...settings, model }).catch(err => setNotice(err.message)); }} />
+      costs={costs} toolCosts={contextToolCosts(session)} busy={isGenerating} onTriggerCompact={() => { void compact(); }}
+      onSelectModel={model => { void save({ ...settings, model }).catch(err => setNotice(err.message)); }}
+      onSelectReasoning={reasoningEffort => { void save({ ...settings, reasoningEffort }).catch(err => setNotice(err.message)); }} />
     <SettingsModal isOpen={settingsOpen} settings={settings} initialTab={settingsTab} onSave={save} onClose={() => setSettingsOpen(false)} />
     {confirmation && <div className="modal-root" onPointerDown={event => { if (event.target === event.currentTarget) resolveConfirmation(false); }}>
       <div className="confirm-panel" role="dialog" aria-modal="true" aria-labelledby="confirm-title">

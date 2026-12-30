@@ -73,6 +73,24 @@ test('settings and model picker close after selection; no overflow at narrow wid
   await page.screenshot({ path: 'test-results/narrow-chat.png' });
 });
 
+test('reasoning effort can be changed with the /reasoning command', async ({ extension: { page, worker } }) => {
+  const input = page.getByRole('textbox', { name: 'Сообщение', exact: true });
+  await input.fill('/reasoning high'); await input.press('Enter');
+  await expect(page.locator('.notice')).toContainText('Уровень рассуждения установлен: high');
+  const stored = await worker.evaluate(async () => (await chrome.storage.local.get('browser_agent_settings')).browser_agent_settings.reasoningEffort);
+  expect(stored).toBe('high');
+  await input.fill('/reasoning'); await input.press('Enter');
+  await expect(page.locator('.notice')).toContainText('Текущий уровень рассуждения: high');
+  await input.fill('/reasoning extreme'); await input.press('Enter');
+  await expect(page.locator('.notice')).toContainText('Неизвестный уровень рассуждения: extreme');
+  await expect(page.getByRole('button', { name: 'Настройки модели', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Уровень рассуждения', exact: true }).click();
+  await expect(page.getByRole('menu', { name: 'Уровень рассуждения' })).toBeVisible();
+  await page.getByRole('menuitemradio', { name: /Низкий/ }).click();
+  await expect.poll(() => worker.evaluate(async () => (await chrome.storage.local.get('browser_agent_settings')).browser_agent_settings.reasoningEffort)).toBe('low');
+  await expect(page.getByRole('menu', { name: 'Уровень рассуждения' })).toHaveCount(0);
+});
+
 test('chat tools finish with text; compression and reload retain the transcript', async ({ extension: { context, page } }) => {
   let responseIndex = 0;
   const requests: any[] = [];

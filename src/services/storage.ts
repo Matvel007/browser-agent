@@ -1,4 +1,4 @@
-import { AppSettings, ChatMessage, ChatSession, ProviderType } from '../types';
+import { AppSettings, ChatMessage, ChatSession, ProviderType, REASONING_EFFORTS } from '../types';
 import { dbRequest, openDatabase, pruneArtifacts } from './artifacts';
 import { redactText } from './budget';
 import { logicalMessageCount } from './transcript';
@@ -24,7 +24,7 @@ Do not repeat completed side effects. Keep credentials out of answers and diagno
 
 export const DEFAULT_SETTINGS: AppSettings = {
   version: 2, provider: 'routerai', apiKey: '', model: '', customBaseUrl: 'https://routerai.ru/api/v1',
-  temperature: 0.4, systemPrompt: '', autoAttachDebugger: true, theme: 'system', language: 'auto',
+  temperature: 0.4, reasoningEffort: 'auto', systemPrompt: '', autoAttachDebugger: true, theme: 'system', language: 'auto',
   saveSessionHistory: true, maxHistoryMessages: 20, maxContextTokens: 64000, compressionThreshold: 75,
   customHotkey: 'Alt+C', providerConfigs: {}, disabledTools: [], confirmDangerousActions: false, toolProfile: 'balanced',
   searchEnabled: true, searchProvider: 'duckduckgo', tavilyApiKey: '', maxSteps: 50, maxStepsEnabled: true, maxOutputTokens: 4096,
@@ -39,7 +39,7 @@ export function migrateSettings(loaded: Partial<AppSettings> = {}): AppSettings 
   const settings = { ...DEFAULT_SETTINGS, ...loaded };
   settings.version = 2;
   if (!['auto', 'ru', 'en'].includes(settings.language)) settings.language = 'auto';
-  if (!['routerai', 'aitunnel', 'openai', 'deepseek', 'gemini', 'anthropic', 'custom'].includes(settings.provider)) settings.provider = 'routerai';
+  if (!['routerai', 'aitunnel', 'plusvibe', 'openai', 'deepseek', 'gemini', 'anthropic', 'custom'].includes(settings.provider)) settings.provider = 'routerai';
   if (loaded.version !== 2) {
     // Previous versions stored their built-in instructions as a user-customizable prompt.
     if (settings.systemPrompt?.trim() === LEGACY_SYSTEM_PROMPT) settings.systemPrompt = '';
@@ -52,6 +52,7 @@ export function migrateSettings(loaded: Partial<AppSettings> = {}): AppSettings 
   settings.maxSteps = finite(settings.maxSteps, 50, 1, 200);
   settings.maxStepsEnabled = typeof loaded.maxStepsEnabled === 'boolean' ? loaded.maxStepsEnabled : true;
   settings.temperature = finite(settings.temperature, 0.4, 0, 2);
+  if (!REASONING_EFFORTS.includes(settings.reasoningEffort)) settings.reasoningEffort = 'auto';
   settings.soundVolume = finite(settings.soundVolume, 0.2, 0, 1);
   settings.disabledTools = Array.isArray(settings.disabledTools) ? settings.disabledTools.filter(v => typeof v === 'string') : [];
   settings.confirmDangerousActions = typeof loaded.confirmDangerousActions === 'boolean' ? loaded.confirmDangerousActions : false;
