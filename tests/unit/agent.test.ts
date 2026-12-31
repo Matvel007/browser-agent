@@ -43,6 +43,24 @@ describe('history and agent lifecycle', () => {
     expect(chat.mock.calls[1][4]).toMatchObject({ tools: false, finalize: true });
     expect(session.messages.at(-1)?.content).toBe('Checked the page.');
   });
+  it('continues after malformed tool arguments so the model can correct the call', async () => {
+    const invalid = { id: 'bad1', name: 'run_code', args: {}, status: 'error' as const, timestamp: 2,
+      error: 'Invalid tool arguments for run_code; action was not executed',
+      result: envelope({ error: 'Invalid tool arguments for run_code; action was not executed', hint: 'Retry with valid JSON.' }, { ok: false, profile: 'lean', summary: 'Invalid tool arguments: run_code' }) };
+    const chat = vi.spyOn(LLMClient, 'chat')
+      .mockResolvedValueOnce({ ...result(''), toolCalls: [invalid] })
+      .mockResolvedValueOnce(result('Retried and finished.'));
+    const execute = vi.fn();
+    const runSettings = { ...DEFAULT_SETTINGS, model: 'test', apiKey: 'key', maxSteps: 5 };
+    const session = await runAgent(runSettings, initial(), new AbortController().signal, { update() {}, chunk() {}, execute, settings: async () => runSettings }, true);
+    expect(execute).not.toHaveBeenCalled();
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(session.messages.at(-1)?.content).toBe('Retried and finished.');
+    expect(session.messages.at(-1)?.status).toBe('completed');
+    const recorded = session.messages.flatMap(message => message.toolCalls || []);
+    expect(recorded[0].status).toBe('error');
+    expect(recorded[0].result?.ok).toBe(false);
+  });
   it('blocks subagent management tools inside subagent runs', async () => {
     const chat = vi.spyOn(LLMClient, 'chat').mockResolvedValue(result('Done'));
     const subSettings = { ...settings, maxSteps: 5 };

@@ -55,6 +55,18 @@ describe('provider protocol', () => {
       expect(body.messages.some((m: any) => m.tool_call_id === 'call1')).toBe(true);
     });
   }
+  it('returns malformed tool-call JSON as a tool error instead of aborting the stream', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response([
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'bad1', function: { name: 'run_code', arguments: '{"language":"python","code":' } }] }, finish_reason: 'tool_calls' }] },
+    ]));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await LLMClient.chat({ ...DEFAULT_SETTINGS, provider: 'routerai', apiKey: 'key', model: 'test' }, messages);
+    expect(result.toolCalls).toHaveLength(1);
+    expect(result.toolCalls![0].status).toBe('error');
+    expect(result.toolCalls![0].error).toContain('Invalid tool arguments for run_code');
+    expect(result.toolCalls![0].result?.ok).toBe(false);
+    expect(result.toolCalls![0].args).toEqual({});
+  });
   it('PlusVibe uses its OpenAI-compatible endpoint for chat and model listing', async () => {
     const chatSettings = { ...DEFAULT_SETTINGS, provider: 'plusvibe' as const, apiKey: 'pv-key', model: 'test' };
     expect(providerEndpoint(chatSettings)).toBe('https://plusvibeapi.ru/v1');

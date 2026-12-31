@@ -101,11 +101,12 @@ export async function runAgent(settings: AppSettings, initial: ChatSession, sign
       const lean = costs.total > settings.maxContextTokens * 0.65;
       for (let i = 0; i < result.toolCalls.length; i++) {
         signal.throwIfAborted();
-        let call = { ...result.toolCalls[i], status: 'running' as const } as ToolCallRecord;
+        const incoming = result.toolCalls[i];
+        const preFailed = incoming.status === 'error' && Boolean(incoming.result || incoming.error);
+        let call = preFailed ? { ...incoming } : { ...incoming, status: 'running' as const } as ToolCallRecord;
         const updateCall = () => {
           const calls = [...assistant.toolCalls!]; calls[i] = call; assistant = { ...assistant, toolCalls: calls }; replace(assistant);
         };
-        updateCall();
         const signature = `${call.name}:${JSON.stringify(call.args || {})}`;
         if (signature === lastCallSignature) repeatedCalls++; else { lastCallSignature = signature; repeatedCalls = 1; }
         if (repeatedCalls >= 3) {
@@ -115,12 +116,14 @@ export async function runAgent(settings: AppSettings, initial: ChatSession, sign
           updateCall();
           continue;
         }
+        updateCall();
+        if (preFailed) continue;
         try {
-          call.result = await hooks.execute(call, lean && !call.args.profile && !call.args.full ? 'lean' : settings.toolProfile);
+          call.result = await hooks.execute(call, lean && !call.args?.profile && !call.args?.full ? 'lean' : settings.toolProfile);
           signal.throwIfAborted();
           call.status = call.result.ok === false ? 'error' : 'success';
           if (call.result.ok) executed++;
-          if (call.args.vision && call.result.artifact?.mime.startsWith('image/')) {
+          if (call.args?.vision && call.result.artifact?.mime.startsWith('image/')) {
             let attached = false;
             let note = settings.supportsVision ? 'Image attachment limit reached; request a smaller image or another turn.' : 'Vision is disabled in model settings. The image remains available in the chat.';
             if (settings.supportsVision && images.length < 2) {

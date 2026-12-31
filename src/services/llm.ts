@@ -309,9 +309,22 @@ export class LLMClient {
     const buffers = new Map<number, { id: string; name: string; args: string; providerData?: any }>();
     const calls: ToolCallRecord[] = [];
     const addCall = (raw: { id: string; name: string; args: string; providerData?: any }) => {
-      let args: any;
-      try { args = JSON.parse(raw.args || '{}'); } catch { throw new Error(`Invalid tool arguments for ${raw.name}; action was not executed`); }
-      calls.push({ id: raw.id, name: raw.name, args, status: 'pending', timestamp: Date.now(), providerData: raw.providerData });
+      let args: any = {};
+      let parseError = '';
+      try {
+        args = JSON.parse(raw.args || '{}');
+        if (!args || typeof args !== 'object' || Array.isArray(args)) { parseError = 'Tool arguments must be a JSON object'; args = {}; }
+      } catch (err: any) {
+        parseError = String(err?.message || err);
+        args = {};
+      }
+      const call: ToolCallRecord = { id: raw.id, name: raw.name, args, status: parseError ? 'error' : 'pending', timestamp: Date.now(), providerData: raw.providerData };
+      if (parseError) {
+        const error = `Invalid tool arguments for ${raw.name}; action was not executed`;
+        call.error = error;
+        call.result = envelope({ error, details: redactText(parseError).slice(0, 500), hint: 'Retry with a valid JSON object matching the tool schema.' }, { ok: false, profile: 'lean', summary: `Invalid tool arguments: ${raw.name}` });
+      }
+      calls.push(call);
     };
     for await (const event of sseData(response.body!, () => { sawDone = true; })) {
       signal.throwIfAborted();
